@@ -28,16 +28,42 @@ bool validPly(const QString& path, bool mesh)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.readLine(32).trimmed() != "ply")
         return false;
-    bool vertices = false, faces = false;
+    qint64 vertices = 0, faces = 0, stride = 0;
+    bool vertexBlock = false, binary = false;
     while (file.pos() < 65536 && !file.atEnd())
     {
         const auto line = file.readLine(1024).trimmed();
-        if (line.startsWith("element vertex "))
-            vertices = line.mid(15).toULongLong() > 0;
-        if (line.startsWith("element face "))
-            faces = line.mid(13).toULongLong() > 0;
+        if (line == "format binary_little_endian 1.0")
+            binary = true;
+        if (line.startsWith("element "))
+        {
+            vertexBlock = line.startsWith("element vertex ");
+            if (vertexBlock)
+                vertices = line.mid(15).toLongLong();
+            if (line.startsWith("element face "))
+                faces = line.mid(13).toLongLong();
+        }
+        if (vertexBlock && line.startsWith("property "))
+        {
+            const auto type = line.split(' ').value(1);
+            if (type == "float" || type == "float32")
+                stride += 4;
+            else if (type == "uchar" || type == "uint8")
+                ++stride;
+            else if (type == "double")
+                stride += 8;
+            else
+                return false;
+        }
         if (line == "end_header")
-            return vertices && (!mesh || faces) && !file.atEnd();
+        {
+            if (!binary || vertices < 1 || stride < 12 || faces < 0 || (mesh && !faces))
+                return false;
+            const auto remaining = file.size() - file.pos();
+            if (vertices > remaining / stride)
+                return false;
+            return faces <= (remaining - vertices * stride) / 13;
+        }
     }
     return false;
 }
@@ -130,7 +156,10 @@ QString arc::Trial::run() const
         }
         if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
         {
-            problem = stage + " failed. See " + log;
+            if (stage == "mapper" && logTail(log).contains("Failed to create any sparse model"))
+                problem = "No connected model. Try sharper photos with more overlap. See " + log;
+            else
+                problem = stage + " failed. See " + log;
             return false;
         }
         return true;

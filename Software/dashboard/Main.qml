@@ -379,7 +379,7 @@ ApplicationWindow {
                         Hint {
                             Layout.fillWidth: true
                             text: root.modelView && viewport.item ? viewport.item.status :
-                                root.live ? (root.phase === "Ready" ? "Focus set. Click again to adjust." : "Click the object to set focus.") :
+                                root.live ? (root.phase === "Ready" ? "Focus set. Click again to adjust." : studio.replayCount ? "Replaying saved originals" : "Simulated camera · 960 × 600") :
                                 root.showingFrame ? decodeURIComponent(root.picture.toString().split("/").pop()) :
                                 root.scanning ? "Simulated camera feed" : root.reviewing ? "No saved photos" : "Waiting for a photo"
                         }
@@ -425,7 +425,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: root.phase === "Importing" ? "Importing photos" :
                                 root.phase === "Aligning" ? "Reconstruction" :
-                                root.reviewing ? "Photo review" : studio.replayCount ? "Photo replay" : "Camera simulator"
+                                root.modelView ? "3D review" : root.reviewing ? "Photo review" : studio.replayCount ? "Photo replay" : "Camera simulator"
                             font.weight: Font.DemiBold
                             font.pixelSize: root.compact ? 21 : 24
                         }
@@ -517,7 +517,7 @@ ApplicationWindow {
                         Hint {
                             visible: root.reviewing
                             Layout.fillWidth: true
-                            text: root.canBuild ? "Enough photos to try alignment" : (3 - studio.saved) + " more overlapping photos needed"
+                            text: root.hasObject ? "Object mesh available" : root.hasMesh ? "Surface mesh available" : root.hasCloud ? "Point cloud available" : root.canBuild ? "Enough photos to try alignment" : studio.saved === 2 ? "1 more overlapping photo needed" : (3 - studio.saved) + " more overlapping photos needed"
                             color: root.statusColor
                         }
                         ActionButton {
