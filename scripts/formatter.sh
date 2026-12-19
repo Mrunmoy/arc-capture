@@ -25,7 +25,11 @@ if [[ ! -x $dir/$exe ]]; then
     hash=$(shasum -a 256 "$tmp/download.zip")
   fi
   [[ ${hash%% *} == "$digest" ]] || { echo "Formatter checksum mismatch" >&2; exit 1; }
-  unzip -p "$tmp/download.zip" "clang_format/data/bin/$exe" > "$tmp/$exe"
+  if [[ $target == win_* ]]; then
+    "$(cygpath -u "$WINDIR")/System32/tar.exe" -xOf "$tmp/download.zip" "clang_format/data/bin/$exe" > "$tmp/$exe"
+  else
+    unzip -p "$tmp/download.zip" "clang_format/data/bin/$exe" > "$tmp/$exe"
+  fi
   chmod +x "$tmp/$exe"
   mv "$tmp/$exe" "$dir/$exe"
 fi
