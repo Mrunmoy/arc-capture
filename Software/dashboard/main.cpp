@@ -9,20 +9,8 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStandardPaths>
-#include <QTemporaryDir>
 
-class CameraProvider : public QQuickImageProvider
-{
-  public:
-    CameraProvider() : QQuickImageProvider(Image) {}
-    QImage requestImage(const QString& id, QSize* size, const QSize&) override
-    {
-        auto frame = arc::render(id.toDouble() * 2 * std::numbers::pi);
-        if (size)
-            *size = frame.size();
-        return frame;
-    }
-};
+#include "CameraProvider.hpp"
 
 int main(int argc, char** argv)
 {
@@ -33,15 +21,14 @@ int main(int argc, char** argv)
     auto root = qEnvironmentVariable(
         "ARC_DATA",
         QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/scans");
-    QTemporaryDir smoke;
-    bool testing = app.arguments().contains("--smoke");
-    if (testing && !smoke.isValid())
-        return 3;
-    Studio studio(testing ? smoke.path() : root);
+    Studio studio(root);
     const auto args = app.arguments();
     if (args.contains("--trial"))
     {
-        if (args.last().startsWith("--"))
+        auto positional = args.mid(1);
+        positional.removeAll("--trial");
+        positional.removeAll("--dense");
+        if (positional.size() != 1 || !QDir(positional.first()).exists())
             return 2;
         bool started = false;
         QObject::connect(&studio, &Studio::changed, &app,
@@ -64,7 +51,9 @@ int main(int argc, char** argv)
                                  QTimer::singleShot(0, &app, [&, ok] { app.exit(ok ? 0 : 1); });
                              }
                          });
-        studio.importFolder(QUrl::fromLocalFile(QDir(args.last()).absolutePath()));
+        studio.importFolder(QUrl::fromLocalFile(QDir(positional.first()).absolutePath()));
+        if (studio.state() != "Importing")
+            return 1;
         return app.exec();
     }
     QQmlApplicationEngine engine;
@@ -73,41 +62,5 @@ int main(int argc, char** argv)
     engine.load(QUrl("qrc:/Software/dashboard/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    auto window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-    if (testing)
-    {
-        QTimer::singleShot(10000, &app, [&] { app.exit(5); });
-        QObject::connect(
-            &studio, &Studio::changed, &app,
-            [&]
-            {
-                const auto state = studio.state();
-                if (state == "Preview")
-                {
-                    QTimer::singleShot(160, &app,
-                                       [&]
-                                       {
-                                           window->grabWindow().save("preview.png");
-                                           studio.focus(.5, .5);
-                                           studio.start(6);
-                                       });
-                }
-                if (state == "Moving" && studio.saved() == 2)
-                    studio.stop();
-                if (state == "Stopped")
-                {
-                    QTimer::singleShot(
-                        200, &app,
-                        [&]
-                        {
-                            window->grabWindow().save("stopped.png");
-                            const auto name = studio.property("session").toString();
-                            studio.simulate();
-                            studio.openSession(name);
-                            app.exit(studio.saved() == 2 && studio.state() == "Reviewing" ? 0 : 4);
-                        });
-                }
-            });
-    }
     return app.exec();
 }
