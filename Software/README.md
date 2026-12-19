@@ -1,6 +1,6 @@
 # Software layout
 
-Planned directories and their responsibilities
+Stable component paths. Create subdirectories as implementation proceeds. See [iOS ownership](../Docs/ios/README.md).
 
 | Path | Responsibility |
 | --- | --- |
@@ -17,6 +17,6 @@ Planned directories and their responsibilities
 | firmware/ | ESP32 motion and limit handling |
 | simulator/ | Scripted phone, motion controller, clock and reconstruction worker |
 | tests/ | CTest, Qt Test and Qt Quick Test suites |
-| scripts/ | Local build and development helpers |
+| ../scripts/ | Local build and development helpers |
 
 See the [architecture](../Docs/architecture.md) and [first test scenarios](../Docs/capture-protocol.md).
