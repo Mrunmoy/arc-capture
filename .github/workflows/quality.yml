@@ -1,0 +1,26 @@
+name: Quality
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check style, compile and test
+        shell: bash
+        run: ./arc check
+      - name: Shell lint and instrumented tests
+        if: runner.os == 'Linux'
+        env:
+          REQUIRE_TIDY: '1'
+          SANITIZE: '1'
+        run: |
+          shellcheck arc scripts/*.sh
+          ./arc test
