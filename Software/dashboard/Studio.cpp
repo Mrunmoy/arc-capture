@@ -72,9 +72,7 @@ Studio::Studio(QString dataRoot) : root(QDir(dataRoot).absolutePath())
                     if (message.isEmpty())
                     {
                         scan.save(scan.pending());
-                        frames.append(QUrl::fromLocalFile(
-                            root + "/" + session +
-                            QString("/images/%1.jpg").arg(scan.saved(), 4, 10, QChar('0'))));
+                        frames.append(QUrl::fromLocalFile(savingPath));
                         if (scan.phase() == Phase::Moving)
                             tick.start(450);
                     }
@@ -161,6 +159,8 @@ QUrl Studio::preview() const
         return {};
     if (mode == "Reviewing" || mode == "Aligning" || mode == "Importing")
         return frames.items.isEmpty() ? QUrl() : frames.items.last();
+    if (!playback.isEmpty())
+        return playback.at(qMin(scan.saved(), replayCount() - 1));
     return QUrl("image://camera/" +
                 QString::number(scan.total()
                                     ? double(qMin(scan.saved(), scan.total() - 1)) / scan.total()
@@ -171,6 +171,7 @@ void Studio::simulate()
     if (busy())
         return;
     scan = {};
+    playback.clear();
     mode.clear();
     message.clear();
     session.clear();
@@ -178,6 +179,15 @@ void Studio::simulate()
     mesh.clear();
     frames.clear();
     tick.start(650);
+    emit changed();
+}
+void Studio::replay()
+{
+    if (busy() || !saved())
+        return;
+    auto originals = frames.items;
+    simulate();
+    playback = std::move(originals);
     emit changed();
 }
 void Studio::focus(double x, double y)
@@ -205,7 +215,9 @@ bool Studio::create(const QString& kind)
 }
 void Studio::start(int count)
 {
-    if (state() != "Ready" || count < 1 || count > 1000 || !create("Scan"))
+    if (!playback.isEmpty())
+        count = replayCount();
+    if (state() != "Ready" || count < 1 || (playback.isEmpty() && count > 1000) || !create("Scan"))
         return;
     scan.start(count);
     tick.start(450);
@@ -242,12 +254,29 @@ void Studio::step()
     else if (scan.phase() == Phase::Uploading || scan.phase() == Phase::Stopping)
     {
         const double angle = 2 * std::numbers::pi * scan.saved() / scan.total();
-        const auto path =
-            root + "/" + session + QString("/images/%1.jpg").arg(scan.pending(), 4, 10, QChar('0'));
+        const auto original =
+            playback.isEmpty() ? QString() : playback.at(scan.saved()).toLocalFile();
+        const auto suffix = original.isEmpty() ? QString("jpg") : QFileInfo(original).suffix();
+        savingPath = root + "/" + session +
+                     QString("/images/%1.")
+                         .arg(scan.pending(), qMax(4, QString::number(scan.total()).size()), 10,
+                              QChar('0')) +
+                     suffix;
         mode = "Saving";
         task.setFuture(QtConcurrent::run(
-            [path, angle]() -> QString
+            [path = savingPath, angle, original]() -> QString
             {
+                if (!original.isEmpty())
+                {
+                    if (!QFile::copy(original, path + ".partial"))
+                        return "Cannot copy the replay frame.";
+                    if (!QFile::rename(path + ".partial", path))
+                    {
+                        QFile::remove(path + ".partial");
+                        return "Cannot save the replay frame.";
+                    }
+                    return {};
+                }
                 QSaveFile file(path);
                 if (!file.open(QIODevice::WriteOnly) ||
                     !arc::render(angle).save(&file, "JPG", 95) || !file.commit())
@@ -287,6 +316,7 @@ void Studio::openSession(const QString& name)
     if (busy() || !sessions().contains(name))
         return;
     tick.stop();
+    playback.clear();
     mode = "Reviewing";
     session = name;
     refresh();
@@ -302,6 +332,7 @@ void Studio::importFolder(const QUrl& source)
     if (busy() || !source.isLocalFile() || !create("Import"))
         return;
     tick.stop();
+    playback.clear();
     mode = "Importing";
     message = "Checking and copying photos";
     importCount = 0;

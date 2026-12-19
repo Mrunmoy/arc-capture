@@ -31,6 +31,7 @@ ApplicationWindow {
     readonly property bool reviewing: ["Reviewing", "Complete", "Stopped"].includes(phase)
     readonly property bool hasCloud: studio.cloud.toString().length > 0
     readonly property bool canBuild: reviewing && studio.saved >= 3
+    readonly property color statusColor: phase === "Stopped" || (reviewing && !canBuild) ? "#f5bb77" : mint
     property bool modelView: false
     property bool meshView: false
     readonly property bool hasMesh: studio.mesh.toString().length > 0
@@ -344,6 +345,14 @@ ApplicationWindow {
                             color: root.muted
                             text: preview.status === Image.Error ? "Preview unavailable" : root.phase === "Searching" ? "Looking for the simulated camera…" : root.phase === "Stopped" ? "Stopped before the first photo" : "No photos yet"
                         }
+                        Rectangle {
+                            visible: root.phase === "Preview" && preview.status === Image.Ready
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 20
+                            width: 176; height: 32; radius: 16; color: "#cf101416"
+                            LabelText { anchors.centerIn: parent; text: "Click object to focus"; color: root.mint }
+                        }
                         Loader {
                             id: viewport
                             anchors.fill: parent
@@ -399,14 +408,14 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Kicker { text: root.reviewing || root.job ? "SESSION" : "CAPTURE" }
                             Item { Layout.fillWidth: true }
-                            Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.mint }
-                            LabelText { text: studio.cancelling ? "Cancelling…" : root.phase; color: root.mint; font.pixelSize: 13 }
+                            Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.statusColor }
+                            LabelText { text: studio.cancelling ? "Cancelling…" : root.phase; color: root.statusColor; font.pixelSize: 13 }
                         }
                         LabelText {
                             Layout.fillWidth: true
                             text: root.phase === "Importing" ? "Importing photos" :
                                 root.phase === "Aligning" ? "Reconstruction" :
-                                root.reviewing ? "Photo review" : "Camera simulator"
+                                root.reviewing ? "Photo review" : studio.replayCount ? "Photo replay" : "Camera simulator"
                             font.weight: Font.DemiBold
                             font.pixelSize: root.compact ? 21 : 24
                         }
@@ -415,7 +424,7 @@ ApplicationWindow {
                             text: studio.message || ({
                                 "Searching": "Waiting for the simulated camera…",
                                 "Preview": "Click the object in the preview to focus, then start your scan.",
-                                "Ready": "Focus set. Choose how many views to capture in a full rotation.",
+                                "Ready": studio.replayCount ? "Focus set. Replay " + studio.replayCount + " photos into a new session." : "Focus set. Choose how many views to capture in a full rotation.",
                                 "Moving": "Moving to the next simulated viewpoint…",
                                 "Uploading": "Saving a simulated frame…",
                                 "Stopping": "Finishing the current frame…",
@@ -431,7 +440,7 @@ ApplicationWindow {
                             HoverHandler { id: hoveredMessage }
                         }
                         RowLayout {
-                            visible: !root.reviewing && !root.job && !root.scanning
+                            visible: !studio.replayCount && !root.reviewing && !root.job && !root.scanning
                             Layout.fillWidth: true
                             LabelText { text: "Frames"; Layout.fillWidth: true }
                             ActionButton { symbol: "minus"; Accessible.name: "Decrease frame count"; enabled: root.planned > 6; onClicked: root.planned -= 6 }
@@ -452,6 +461,7 @@ ApplicationWindow {
                                 implicitHeight: 6
                                 radius: 3
                                 id: progress
+                                visible: root.busy
                                 color: "#343c3f"
                                 property bool indeterminate: root.phase === "Aligning"
                                 Rectangle {
@@ -483,15 +493,29 @@ ApplicationWindow {
                             implicitHeight: root.compact ? 39 : 46
                             objectName: "captureButton"
                             danger: root.busy
-                            primary: !danger
+                            primary: !danger && enabled
+                            opacity: enabled ? 1 : 0.7
                             enabled: root.phase === "Ready" || (root.busy && !studio.cancelling && root.phase !== "Stopping")
                             symbol: danger ? "stop" : "play"
-                            text: studio.cancelling ? "Cancelling…" : root.job ? "Cancel job" : root.phase === "Stopping" ? "Stopping…" : root.scanning ? "Stop scan" : "Start scan"
+                            text: root.phase === "Preview" ? "Focus preview to start" : studio.cancelling ? "Cancelling…" : root.job ? "Cancel job" : root.phase === "Stopping" ? "Stopping…" : root.scanning ? "Stop scan" : "Start scan"
                             onClicked: {
                                 if (root.scanning) studio.stop()
                                 else if (root.job) studio.cancelJob()
                                 else studio.start(root.planned)
                             }
+                        }
+                        Hint {
+                            visible: root.reviewing
+                            Layout.fillWidth: true
+                            text: root.canBuild ? "Enough photos to try alignment" : (3 - studio.saved) + " more overlapping photos needed"
+                            color: root.statusColor
+                        }
+                        ActionButton {
+                            visible: root.reviewing && !root.canBuild
+                            text: "Start new simulation"
+                            primary: true
+                            Layout.fillWidth: true
+                            onClicked: studio.simulate()
                         }
                         Item { Layout.fillHeight: true }
                         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.line }
@@ -539,6 +563,13 @@ ApplicationWindow {
                     LabelText { text: "Photos"; font.weight: Font.DemiBold; font.pixelSize: 16 }
                     Hint { text: studio.saved; Layout.leftMargin: 4 }
                     Item { Layout.fillWidth: true }
+                    ActionButton {
+                        visible: root.reviewing && studio.saved > 0
+                        text: "Replay as camera"
+                        quiet: true
+                        implicitHeight: 27
+                        onClicked: studio.replay()
+                    }
                     Hint { text: "Scroll to browse"; visible: strip.contentWidth > strip.width }
                     ActionButton {
                         text: "Open folder"
@@ -552,22 +583,10 @@ ApplicationWindow {
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Row {
-                        anchors.fill: parent
-                        spacing: 9
+                    Hint {
                         visible: studio.saved === 0
-                        clip: true
-                        Repeater {
-                            model: Math.max(1, Math.ceil(parent.width / (parent.height * 1.48 + 9)))
-                            Rectangle {
-                                height: parent.height
-                                width: height * 1.48
-                                color: "#15191b"
-                                border.color: "#2b3134"
-                                radius: 7
-                                Hint { anchors.centerIn: parent; text: (index+1).toString().padStart(2,"0"); color: "#5b6569" }
-                            }
-                        }
+                        anchors.centerIn: parent
+                        text: "Captured and imported photos will appear here"
                     }
                     ListView {
                         id: strip

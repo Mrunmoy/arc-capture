@@ -85,6 +85,21 @@ class Workflow : public QObject
         QCOMPARE(studio.saved(), 2);
         QVERIFY(studio.property("message").toString().contains("1 unreadable"));
         QVERIFY(QFile::exists(temp.path() + "/one.JPG"));
+        studio.replay();
+        QTRY_COMPARE(studio.state(), "Preview");
+        QCOMPARE(studio.replayCount(), 2);
+        studio.focus(.25, .5);
+        studio.start(12);
+        QTRY_COMPARE(studio.state(), "Complete");
+        QCOMPARE(studio.saved(), 2);
+        auto contents = [](QString filename)
+        {
+            QFile file(filename);
+            if (!file.open(QIODevice::ReadOnly))
+                return QByteArray();
+            return file.readAll();
+        };
+        QCOMPARE(contents(studio.urls().last().toLocalFile()), contents(temp.path() + "/two.png"));
         studio.importFolder(source);
         studio.cancelJob();
         QTRY_COMPARE(studio.state(), "Reviewing");

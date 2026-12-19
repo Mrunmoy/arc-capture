@@ -42,6 +42,7 @@ class Studio : public QObject
     Q_OBJECT
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(QString message MEMBER message NOTIFY changed)
+    Q_PROPERTY(int replayCount READ replayCount NOTIFY changed)
     Q_PROPERTY(int total READ total NOTIFY changed)
     Q_PROPERTY(int saved READ saved NOTIFY changed)
     Q_PROPERTY(QUrl preview READ preview NOTIFY changed)
@@ -87,6 +88,11 @@ class Studio : public QObject
     QUrl directory() const;
     bool denseAvailable() const;
     Q_INVOKABLE void simulate();
+    Q_INVOKABLE void replay();
+    int replayCount() const
+    {
+        return int(playback.size());
+    }
     Q_INVOKABLE void focus(double x, double y);
     Q_INVOKABLE void start(int count);
     Q_INVOKABLE void stop();
@@ -110,6 +116,8 @@ class Studio : public QObject
   private:
     QString root, session, mode, message;
     Gallery frames;
+    QList<QUrl> playback;
+    QString savingPath;
     int importCount = 0;
     QStringList catalogue;
     void updateCatalogue();
