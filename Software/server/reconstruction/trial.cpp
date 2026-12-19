@@ -1,0 +1,195 @@
+#include "trial.hpp"
+
+#include <QDataStream>
+#include <QDateTime>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QProcess>
+#include <QRegularExpression>
+
+namespace
+{
+quint64 records(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return 0;
+    QDataStream stream(&file);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    quint64 count = 0;
+    stream >> count;
+    return stream.status() == QDataStream::Ok ? count : 0;
+}
+
+bool validPly(const QString& path, bool mesh)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.readLine(32).trimmed() != "ply")
+        return false;
+    bool vertices = false, faces = false;
+    while (file.pos() < 65536 && !file.atEnd())
+    {
+        const auto line = file.readLine(1024).trimmed();
+        if (line.startsWith("element vertex "))
+            vertices = line.mid(15).toULongLong() > 0;
+        if (line.startsWith("element face "))
+            faces = line.mid(13).toULongLong() > 0;
+        if (line == "end_header")
+            return vertices && (!mesh || faces) && !file.atEnd();
+    }
+    return false;
+}
+
+QString logTail(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    file.seek(qMax<qint64>(0, file.size() - 8192));
+    return QString::fromUtf8(file.readAll());
+}
+} // namespace
+
+QString arc::Trial::run() const
+{
+    if (cancelled)
+        return "Cancelled";
+    const QDir session(folder);
+    const QString images = session.absoluteFilePath("images");
+    const auto total = QDir(images).entryList({"*.jpg", "*.jpeg", "*.png"}, QDir::Files).size();
+    if (total < 3)
+        return "Alignment needs at least three overlapping photos.";
+    const QString runName = QDateTime::currentDateTimeUtc().toString("'run-'yyyyMMdd-hhmmsszzz");
+    if (!session.mkdir(runName))
+        return "Cannot create a reconstruction folder.";
+    const QString root = session.absoluteFilePath(runName);
+    const QString sparse = root + "/sparse", db = root + "/database.db",
+                  log = root + "/progress.log";
+    if (!QDir().mkpath(sparse))
+        return "Cannot create the sparse output folder.";
+    QString problem;
+    auto execute = [&](const QString& stage, QStringList args)
+    {
+        if (cancelled)
+        {
+            problem = "Cancelled";
+            return false;
+        }
+        if (report)
+            report(stage);
+        QFile marker(log);
+        if (!marker.open(QIODevice::Append) ||
+            marker.write(("\n--- " + stage + " ---\n").toUtf8()) < 0)
+        {
+            problem = "Cannot write progress.log";
+            return false;
+        }
+        marker.close();
+        QProcess process;
+        process.setWorkingDirectory(root);
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        process.setStandardOutputFile(log, QIODevice::Append);
+        args.prepend(stage);
+        process.start(binary, args);
+        if (!process.waitForStarted(10000))
+        {
+            problem = "Cannot launch COLMAP. " + process.errorString();
+            return false;
+        }
+        QElapsedTimer timer;
+        timer.start();
+        while (process.state() != QProcess::NotRunning)
+        {
+            if (cancelled || timer.elapsed() > 4 * 60 * 60 * 1000)
+            {
+                process.kill();
+                process.waitForFinished(5000);
+                problem = cancelled ? "Cancelled" : stage + " timed out. See " + log;
+                return false;
+            }
+            process.waitForFinished(150);
+        }
+        if (cancelled)
+        {
+            problem = "Cancelled";
+            return false;
+        }
+        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        {
+            problem = stage + " failed. See " + log;
+            return false;
+        }
+        return true;
+    };
+
+    // Let COLMAP group images by camera metadata. Folder imports can contain mixed lenses.
+    if (!execute("feature_extractor",
+                 {"--database_path", db, "--image_path", images, "--FeatureExtraction.use_gpu", "0",
+                  "--FeatureExtraction.max_image_size", "1600", "--FeatureExtraction.num_threads",
+                  "6", "--SiftExtraction.max_num_features", "4096"}) ||
+        !execute("exhaustive_matcher", {"--database_path", db, "--FeatureMatching.use_gpu", "0",
+                                        "--FeatureMatching.num_threads", "6"}) ||
+        !execute("mapper", {"--database_path", db, "--image_path", images, "--output_path", sparse,
+                            "--Mapper.min_model_size", "3", "--Mapper.num_threads", "6"}))
+        return problem;
+
+    quint64 best = 0;
+    QString model;
+    for (const auto& name : QDir(sparse).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+    {
+        const auto candidate = sparse + "/" + name;
+        const auto count = records(candidate + "/images.bin");
+        if (count > best && records(candidate + "/points3D.bin") > 0)
+        {
+            best = count;
+            model = candidate;
+        }
+    }
+    if (best < 3)
+        return "No connected reconstruction. Try more overlapping, sharp views.";
+    if (!execute("model_analyzer", {"--path", model}))
+        return problem;
+    const auto error =
+        QRegularExpression("Mean reprojection error: +([0-9.]+)px").match(logTail(log)).captured(1);
+    QString summary = QString("%1 of %2 aligned · %3 sparse points")
+                          .arg(best)
+                          .arg(total)
+                          .arg(records(model + "/points3D.bin"));
+    if (!error.isEmpty())
+        summary += QString(" · %1 px mean reprojection error").arg(error.toDouble(), 0, 'f', 2);
+
+    // Publish only finished files so a cancelled job cannot expose a truncated PLY.
+    auto publish = [&](const QString& name, bool mesh = false)
+    {
+        const auto tmp = root + "/" + name + ".part.ply";
+        if (validPly(tmp, mesh) && QFile::rename(tmp, root + "/" + name + ".ply"))
+            return true;
+        problem = "No usable " + name + " output. See " + log;
+        return false;
+    };
+    if (!execute("model_converter", {"--input_path", model, "--output_path",
+                                     root + "/sparse.part.ply", "--output_type", "PLY"}) ||
+        !publish("sparse"))
+        return problem;
+    if (!dense)
+        return summary;
+    const auto work = root + "/dense";
+    if (!execute("image_undistorter",
+                 {"--image_path", images, "--input_path", model, "--output_path", work,
+                  "--max_image_size", "1024", "--num_threads", "6"}) ||
+        !execute("patch_match_stereo",
+                 {"--workspace_path", work, "--PatchMatchStereo.geom_consistency", "1",
+                  "--PatchMatchStereo.num_iterations", "3"}) ||
+        !execute("stereo_fusion",
+                 {"--workspace_path", work, "--output_path", root + "/dense.part.ply",
+                  "--input_type", "geometric", "--StereoFusion.num_threads", "6"}) ||
+        !publish("dense") ||
+        !execute("poisson_mesher",
+                 {"--input_path", root + "/dense.ply", "--output_path", root + "/mesh.part.ply",
+                  "--PoissonMeshing.depth", "9", "--PoissonMeshing.trim", "7",
+                  "--PoissonMeshing.num_threads", "6"}) ||
+        !publish("mesh", true))
+        return summary + " · " + problem;
+    return summary + " · Mesh ready";
+}
