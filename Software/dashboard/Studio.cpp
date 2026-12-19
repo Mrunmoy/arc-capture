@@ -1,5 +1,5 @@
 #include "Studio.hpp"
-#include "../server/reconstruction/trial.hpp"
+#include "../server/reconstruction/backend_selection.hpp"
 #include "../simulator/Camera.hpp"
 #include <QDateTime>
 #include <QDir>
@@ -10,9 +10,28 @@
 using arc::Phase;
 namespace
 {
+struct LocalBackend final : arc::Backend
+{
+    QString path;
+    bool cuda;
+    explicit LocalBackend(bool accelerated)
+        : path(qEnvironmentVariable(accelerated ? "ARC_GPU" : "ARC_COLMAP")), cuda(accelerated)
+    {
+    }
+    bool supports(arc::Stage stage) const override
+    {
+        const QFileInfo file(path);
+        return file.isFile() && file.isExecutable() && (cuda || stage != arc::Stage::dense);
+    }
+};
 QString engine(bool dense)
 {
-    return qEnvironmentVariable(dense ? "ARC_GPU" : "ARC_COLMAP");
+    LocalBackend gpu(true), cpu(false);
+    auto selected =
+        arc::selectBackend(dense ? arc::Stage::dense : arc::Stage::alignment, &gpu, &cpu);
+    if (!selected)
+        return {};
+    return selected == &gpu ? gpu.path : cpu.path;
 }
 QStringList photos(const QString& path)
 {
@@ -55,7 +74,8 @@ QString copyPhotos(QString source, QString dest, std::atomic_bool& cancelled,
 }
 } // namespace
 
-Studio::Studio(QString dataRoot) : root(QDir(dataRoot).absolutePath())
+Studio::Studio(QString dataRoot, Runner runner)
+    : runTrial(std::move(runner)), root(QDir(dataRoot).absolutePath())
 {
     connect(&frames, &QAbstractItemModel::rowsInserted, this, &Studio::framesChanged);
     connect(&frames, &QAbstractItemModel::modelReset, this, &Studio::framesChanged);
@@ -133,11 +153,11 @@ bool Studio::busy() const
 }
 bool Studio::alignmentAvailable() const
 {
-    return QFileInfo::exists(engine(false)) || denseAvailable();
+    return !engine(false).isEmpty();
 }
 bool Studio::denseAvailable() const
 {
-    return QFileInfo::exists(engine(true));
+    return !engine(true).isEmpty();
 }
 QStringList Studio::sessions() const
 {
@@ -373,7 +393,7 @@ void Studio::align(bool dense)
 {
     if (busy() || saved() < 3 || session.isEmpty())
         return;
-    auto binary = engine(dense || !QFileInfo::exists(engine(false)));
+    auto binary = engine(dense);
     if (!QFileInfo::exists(binary))
     {
         message = "COLMAP unavailable. See setup instructions.";
@@ -407,13 +427,14 @@ void Studio::align(bool dense)
             },
             Qt::QueuedConnection);
     };
-    task.setFuture(QtConcurrent::run([job = arc::Trial{binary,
-                                                       root + "/" + session,
-                                                       dense,
-                                                       cancelled,
-                                                       report,
-                                                       denseAvailable() ? engine(true) : QString(),
-                                                       {}}] { return job.run(); }));
+    task.setFuture(QtConcurrent::run(
+        [run = runTrial, job = arc::Trial{binary,
+                                          root + "/" + session,
+                                          dense,
+                                          cancelled,
+                                          report,
+                                          denseAvailable() ? engine(true) : QString(),
+                                          {}}] { return run(job); }));
     emit changed();
 }
 void Studio::isolate()
@@ -423,10 +444,11 @@ void Studio::isolate()
     cancelled = false;
     mode = "Aligning";
     message = "Isolating the object above the support plane…";
-    auto binary = engine(!QFileInfo::exists(engine(false)));
+    auto binary = engine(false);
     task.setFuture(QtConcurrent::run(
-        [job =
+        [run = runTrial,
+         job =
              arc::Trial{binary, root + "/" + session, true, cancelled, {}, {}, cloud.toLocalFile()}]
-        { return job.run(); }));
+        { return run(job); }));
     emit changed();
 }

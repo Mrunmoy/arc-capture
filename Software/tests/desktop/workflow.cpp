@@ -105,6 +105,45 @@ class Workflow : public QObject
         QTRY_COMPARE(studio.state(), "Reviewing");
         QVERIFY(!studio.cancelling());
     }
+    void cancelRetryPreservesResult()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto session = temp.filePath("Import-one");
+        QDir dir(session);
+        QVERIFY(dir.mkpath("images"));
+        QVERIFY(dir.mkpath("run-1"));
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(arc::render(i).save(dir.filePath("images/" + QString::number(i) + ".jpg")));
+        auto write = [](const QString& path, QByteArray bytes)
+        {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        QVERIFY(write(dir.filePath("run-1/dense.ply"), QByteArray(256, 'x')));
+        QVERIFY(write(dir.filePath("run-1/summary.txt"), "Previous result"));
+        QVERIFY(dir.mkpath("run-2"));
+        QVERIFY(write(dir.filePath("run-2/sparse.ply"), QByteArray(256, 'y')));
+        const auto env = qgetenv("ARC_COLMAP");
+        qputenv("ARC_COLMAP", QCoreApplication::applicationFilePath().toUtf8());
+        Studio studio(temp.path(),
+                      [](const arc::Trial& trial)
+                      {
+                          for (int i = 0; i < 100 && !trial.cancelled; ++i)
+                              QThread::msleep(10);
+                          return QString("Cancelled");
+                      });
+        studio.openSession("Import-one");
+        studio.align(false);
+        qputenv("ARC_COLMAP", env);
+        QCOMPARE(studio.state(), "Aligning");
+        studio.cancelJob();
+        QVERIFY(studio.cancelling());
+        QTRY_COMPARE(studio.state(), "Reviewing");
+        studio.openSession("Import-one");
+        QCOMPARE(studio.property("cloud").toUrl().fileName(), "dense.ply");
+        QCOMPARE(studio.property("message").toString(), "Previous result");
+    }
     void geometry()
     {
         QTemporaryDir temp;

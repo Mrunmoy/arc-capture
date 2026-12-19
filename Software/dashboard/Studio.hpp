@@ -1,5 +1,6 @@
 #pragma once
 #include "../server/capture/scan.hpp"
+#include "../server/reconstruction/trial.hpp"
 #include <QAbstractListModel>
 #include <QFutureWatcher>
 #include <QTimer>
@@ -58,7 +59,9 @@ class Studio : public QObject
     Q_PROPERTY(bool denseAvailable READ denseAvailable CONSTANT)
     Q_PROPERTY(QUrl directory READ directory NOTIFY changed)
   public:
-    explicit Studio(QString dataRoot);
+    using Runner = std::function<QString(const arc::Trial&)>;
+    explicit Studio(
+        QString dataRoot, Runner runner = [](const arc::Trial& trial) { return trial.run(); });
     ~Studio() override;
     QString state() const;
     int total() const
@@ -116,6 +119,7 @@ class Studio : public QObject
     void sessionsChanged();
 
   private:
+    Runner runTrial;
     QString root, session, mode, message;
     Gallery frames;
     QList<QUrl> playback;
