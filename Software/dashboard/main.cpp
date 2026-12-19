@@ -9,6 +9,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 
 class CameraProvider : public QQuickImageProvider
 {
@@ -32,7 +33,11 @@ int main(int argc, char** argv)
     auto root = qEnvironmentVariable(
         "ARC_DATA",
         QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/scans");
-    Studio studio(root);
+    QTemporaryDir smoke;
+    bool testing = app.arguments().contains("--smoke");
+    if (testing && !smoke.isValid())
+        return 3;
+    Studio studio(testing ? smoke.path() : root);
     const auto args = app.arguments();
     if (args.contains("--trial"))
     {
@@ -68,5 +73,41 @@ int main(int argc, char** argv)
     engine.load(QUrl("qrc:/Software/dashboard/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    auto window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    if (testing)
+    {
+        QTimer::singleShot(10000, &app, [&] { app.exit(5); });
+        QObject::connect(
+            &studio, &Studio::changed, &app,
+            [&]
+            {
+                const auto state = studio.state();
+                if (state == "Preview")
+                {
+                    QTimer::singleShot(160, &app,
+                                       [&]
+                                       {
+                                           window->grabWindow().save("preview.png");
+                                           studio.focus(.5, .5);
+                                           studio.start(6);
+                                       });
+                }
+                if (state == "Moving" && studio.saved() == 2)
+                    studio.stop();
+                if (state == "Stopped")
+                {
+                    QTimer::singleShot(
+                        200, &app,
+                        [&]
+                        {
+                            window->grabWindow().save("stopped.png");
+                            const auto name = studio.property("session").toString();
+                            studio.simulate();
+                            studio.openSession(name);
+                            app.exit(studio.saved() == 2 && studio.state() == "Reviewing" ? 0 : 4);
+                        });
+                }
+            });
+    }
     return app.exec();
 }

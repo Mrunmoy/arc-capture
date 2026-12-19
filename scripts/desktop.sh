@@ -2,8 +2,8 @@
 set -euo pipefail
 fetch() {
   if [[ ! -f $1 ]]; then
-    curl -fsSL --retry 3 --proto '=https' "$2" -o "$1.part"
-    echo "$3  $1.part" | sha256sum -c -
+    curl -fsSL --retry 3 --proto '=https' "$2" -o "$1.part" || return 1
+    echo "$3  $1.part" | sha256sum -c - || return 1
     mv "$1.part" "$1"
   fi
 }
@@ -24,6 +24,16 @@ case "$(uname -s)" in
     if [[ ! -x Qt/Tools/mingw1310_64/bin/g++.exe ]]; then
       ./aqt-3.3.0.exe install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O Qt
     fi
+    fetch colmap-4.2.1.zip https://github.com/colmap/colmap/releases/download/4.2.1/colmap-x64-windows-nocuda.zip c493d88cb4a43f21afba42cb55bf786e5434a0420e73db0ba1454c5d8b3686ae
+    [[ -x colmap/bin/colmap.exe ]] || unzip -qo colmap-4.2.1.zip -d colmap
+    export ARC_COLMAP ARC_GPU
+    ARC_COLMAP=$(cygpath -m "$PWD/colmap/bin/colmap.exe")
+    if command -v nvidia-smi >/dev/null && nvidia-smi -L | grep -q 'GPU '; then
+      if fetch colmap-gpu.zip https://github.com/colmap/colmap/releases/download/4.2.1/colmap-x64-windows-cuda.zip e9c5cbd84c2ea986d2e970a2473fc2d2e6b34a2cdcf5d3df2765c319a63af881; then
+        [[ -x colmap-gpu/bin/colmap.exe ]] || unzip -qo colmap-gpu.zip -d colmap-gpu
+        ARC_GPU=$(cygpath -m "$PWD/colmap-gpu/bin/colmap.exe")
+      fi
+    fi
     export PATH="$PWD/cmake/data/bin:$PWD/ninja-1.11.1.4.data/scripts:$PWD/Qt/Tools/mingw1310_64/bin:$PWD/Qt/6.8.3/mingw_64/bin:$PATH"
     export CMAKE_PREFIX_PATH
     CMAKE_PREFIX_PATH=$(cygpath -m "$PWD/Qt/6.8.3/mingw_64")
@@ -32,7 +42,7 @@ case "$(uname -s)" in
     ;;
 esac
 
-cmake -S . -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/desktop
-ctest --test-dir build/desktop --output-on-failure
-if [[ $1 == run ]]; then exec build/desktop/arc-capture; fi
+cmake -S . -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/studio
+ctest --test-dir build/studio --output-on-failure
+if [[ $1 == run ]]; then shift; exec build/studio/arc-capture "$@"; fi

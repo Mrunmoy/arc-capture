@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 case "${1:-}" in
   check) flags=(--dry-run --Werror) ;;
-  run|build) exec bash scripts/desktop.sh "$1" ;;
+  run|build) exec bash scripts/desktop.sh "$@" ;;
   test) exec bash scripts/test.sh ;;
   format) flags=(-i) ;;
   *) echo 'Usage: arc {check|format|test|build|run}' >&2; exit 2 ;;

@@ -16,6 +16,10 @@ jobs:
       - name: Check style, compile and test
         shell: bash
         run: ./arc check
+      - name: Build Qt and exercise the simulator
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ./arc build
       - name: Shell lint and instrumented tests
         if: runner.os == 'Linux'
         env:
