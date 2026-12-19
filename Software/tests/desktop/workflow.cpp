@@ -30,6 +30,9 @@ class Workflow : public QObject
         QVERIFY(!engine.rootObjects().isEmpty());
         auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         QVERIFY(window);
+        auto* icon = window->findChild<QQuickItem*>("brandIcon");
+        QVERIFY(icon);
+        QTRY_VERIFY(icon->property("sourceSize").toSize().width() > 0);
         auto* preview = window->findChild<QQuickItem*>("cameraPreview");
         auto* button = window->findChild<QQuickItem*>("captureButton");
         QVERIFY(preview && button);

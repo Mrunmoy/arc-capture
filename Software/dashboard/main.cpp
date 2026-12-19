@@ -3,6 +3,7 @@
 #include "Studio.hpp"
 #include <QDir>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickImageProvider>
@@ -16,6 +17,7 @@ int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
     app.setApplicationName("Arc Capture");
+    app.setWindowIcon(QIcon(":/Software/dashboard/arc-capture.png"));
     QQuickStyle::setStyle("Basic");
     qmlRegisterType<CloudView>("Arc", 1, 0, "CloudView");
     auto root = qEnvironmentVariable(

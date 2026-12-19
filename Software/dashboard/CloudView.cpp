@@ -430,7 +430,8 @@ void CloudView::reset()
 
 void CloudView::paint(QPainter* painter)
 {
-    painter->fillRect(boundingRect(), QColor("#14191e"));
+    const QColor background(5, 10, 21);
+    painter->fillRect(boundingRect(), background);
     if (!m_cloud || m_cloud->points.isEmpty() || width() < 1 || height() < 1)
         return;
     const int w = std::min(2560, int(width())), h = std::min(1600, int(height()));
@@ -439,7 +440,7 @@ void CloudView::paint(QPainter* painter)
     if (m_image.isNull())
         return;
     auto& image = m_image;
-    image.fill(qRgb(20, 25, 30));
+    image.fill(background);
     m_depth.fill(std::numeric_limits<float>::max(), w * h);
     auto* depth = m_depth.data();
     const float cy = std::cos(m_yaw), sy = std::sin(m_yaw), cp = std::cos(m_pitch),
@@ -462,7 +463,7 @@ void CloudView::paint(QPainter* painter)
             painter->drawImage(boundingRect(), image);
             return;
         }
-        image.fill(qRgb(20, 25, 30));
+        image.fill(background);
         std::fill_n(depth, w * h, std::numeric_limits<float>::max());
     }
     const int size = points.size() < 25000 ? 3 : 2;

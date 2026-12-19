@@ -5,3 +5,5 @@
 *.heic binary
 *.glb binary
 *.cmd text eol=crlf
+*.ico binary
+*.icns binary

@@ -47,4 +47,10 @@ esac
 cmake -S . -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/studio
 ctest --test-dir build/studio --output-on-failure
-if [[ $1 == run ]]; then shift; exec build/studio/arc-capture "$@"; fi
+if [[ $1 == run ]]; then
+  shift
+  if [[ $(uname -s) == Darwin ]]; then
+    exec build/studio/arc-capture.app/Contents/MacOS/arc-capture "$@"
+  fi
+  exec build/studio/arc-capture "$@"
+fi

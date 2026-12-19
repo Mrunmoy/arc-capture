@@ -12,15 +12,19 @@ ApplicationWindow {
     minimumHeight: 680
     visible: true
     title: "Arc Capture"
-    color: "#111416"
+    color: "#080e1c"
     font.family: Qt.platform.os === "windows" ? "Segoe UI" : "Sans Serif"
     font.pixelSize: 14
 
-    readonly property color mint: "#85ebc4"
-    readonly property color textColor: "#eff4f3"
-    readonly property color muted: "#a0aaae"
-    readonly property color panel: "#1a1e21"
-    readonly property color line: "#30363a"
+    readonly property color accent: "#66c5ff"
+    readonly property color primaryBlue: "#115de0"
+    readonly property color raised: "#20314c"
+    palette.highlight: primaryBlue
+    palette.highlightedText: "#ffffff"
+    readonly property color textColor: "#f7faff"
+    readonly property color muted: "#a9bad4"
+    readonly property color panel: "#111d32"
+    readonly property color line: "#293c59"
     readonly property bool compact: height < 800
     readonly property int pad: compact ? 14 : 20
     readonly property string phase: studio.state
@@ -31,7 +35,7 @@ ApplicationWindow {
     readonly property bool reviewing: ["Reviewing", "Complete", "Stopped"].includes(phase)
     readonly property bool hasCloud: studio.cloud.toString().length > 0
     readonly property bool canBuild: reviewing && studio.saved >= 3
-    readonly property color statusColor: phase === "Stopped" || (reviewing && !canBuild) ? "#f5bb77" : mint
+    readonly property color statusColor: phase === "Stopped" || (reviewing && !canBuild) ? "#f5bb77" : accent
     property bool modelView: false
     property bool meshView: false
     property bool objectView: false
@@ -107,16 +111,7 @@ ApplicationWindow {
                 for (let i=2;i<p.length;i+=2) c.lineTo(p[i],p[i+1])
                 c.stroke()
             }
-            if (symbol === "arc") {
-                c.lineWidth = 2.5
-                c.beginPath()
-                c.arc(12,12,9,0.55,5.55)
-                c.stroke()
-                stroke([7.5,15,12,6.8,16.5,15])
-                c.beginPath()
-                c.arc(21,12,1.6,0,Math.PI*2)
-                c.fill()
-            } else if (symbol === "folder") {
+            if (symbol === "folder") {
                 stroke([2,19,2,5,9,5,12,8,22,8,22,19,2,19,2,10,22,10])
             } else if (symbol === "import") {
                 stroke([3,15,3,20,21,20,21,15])
@@ -155,7 +150,7 @@ ApplicationWindow {
         property bool primary: false
         property bool danger: false
         property bool quiet: false
-        property color tone: primary ? "#10261e" : danger ? "#28100d" : root.textColor
+        property color tone: primary ? "#ffffff" : danger ? "#28100d" : root.textColor
         hoverEnabled: true
         implicitHeight: 37
         implicitWidth: labelRow.implicitWidth + (text.length > 0 ? 28 : 14)
@@ -163,12 +158,12 @@ ApplicationWindow {
         background: Rectangle {
             radius: 8
             color: {
-                const base = button.danger ? "#ff9487" : button.primary ? root.mint :
-                    button.quiet && !button.hovered ? "transparent" : "#292f33"
+                const base = button.danger ? "#ff9487" : button.primary ? root.primaryBlue :
+                    button.quiet && !button.hovered ? "transparent" : root.raised
                 return button.down ? Qt.darker(base,1.17) : button.hovered ? Qt.lighter(base,1.13) : base
             }
             border.width: button.visualFocus || !(button.quiet || button.primary || button.danger) ? 1 : 0
-            border.color: button.visualFocus ? "#ffffff" : "#3a4247"
+            border.color: button.visualFocus ? "#ffffff" : "#405778"
         }
         contentItem: Item {
             Row {
@@ -213,7 +208,14 @@ ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Glyph { symbol: "arc"; Layout.preferredWidth: 35; Layout.preferredHeight: 35; ink: root.mint }
+            Image {
+                objectName: "brandIcon"
+                source: "arc-capture.png"
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+                sourceSize: Qt.size(40, 40)
+                fillMode: Image.PreserveAspectFit
+            }
             LabelText { text: "Arc Capture"; font.pixelSize: 21; font.weight: Font.DemiBold }
             Rectangle { Layout.leftMargin: 10; Layout.rightMargin: 10; implicitHeight: 25; implicitWidth: 1; color: root.line }
             ComboBox {
@@ -233,12 +235,12 @@ ApplicationWindow {
                 palette.base: root.panel
                 palette.text: root.textColor
                 palette.buttonText: root.textColor
-                palette.highlight: "#27443e"
-                palette.highlightedText: root.mint
+                palette.highlight: "#173961"
+                palette.highlightedText: root.accent
                 background: Rectangle {
                     radius: 7
-                    color: browser.hovered ? "#292f33" : root.panel
-                    border.color: browser.visualFocus ? root.mint : root.line
+                    color: browser.hovered ? root.raised : root.panel
+                    border.color: browser.visualFocus ? root.accent : root.line
                 }
                 indicator: Glyph {
                     x: browser.width - 28
@@ -285,7 +287,7 @@ ApplicationWindow {
                             symbol: "cube"
                             quiet: !root.modelView || root.meshView
                             enabled: root.hasCloud
-                            tone: root.modelView && !root.meshView ? root.mint : root.muted
+                            tone: root.modelView && !root.meshView ? root.accent : root.muted
                             implicitHeight: 32
                             onClicked: { root.objectView = false; root.meshView = false; root.modelView = true }
                         }
@@ -293,7 +295,7 @@ ApplicationWindow {
                             text: "Mesh"
                             visible: root.hasMesh
                             quiet: root.objectView || !root.meshView || !root.modelView
-                            tone: quiet ? root.muted : root.mint
+                            tone: quiet ? root.muted : root.accent
                             implicitHeight: 32
                             onClicked: { root.objectView = false; root.meshView = true; root.modelView = true }
                         }
@@ -301,7 +303,7 @@ ApplicationWindow {
                             text: "Object"
                             visible: root.hasObject
                             quiet: !root.objectView || !root.modelView
-                            tone: quiet ? root.muted : root.mint
+                            tone: quiet ? root.muted : root.accent
                             implicitHeight: 32
                             onClicked: { root.objectView = true; root.meshView = true; root.modelView = true }
                         }
@@ -309,14 +311,14 @@ ApplicationWindow {
                         Kicker {
                             Layout.rightMargin: 7
                             text: root.modelView ? "3D VIEW" : root.showingFrame ? "FRAME  " + (root.current + 1) + "  /  " + studio.saved : root.reviewing || root.job ? "NO PHOTOS" : "SIMULATOR"
-                            color: root.modelView || !root.showingFrame ? root.mint : root.muted
+                            color: root.modelView || !root.showingFrame ? root.accent : root.muted
                         }
                     }
                     Rectangle {
                         Layout.fillHeight: true
                         Layout.fillWidth: true
                         radius: 8
-                        color: "#0c0f11"
+                        color: "#050a15"
                         clip: true
                         Image {
                             id: preview
@@ -346,7 +348,7 @@ ApplicationWindow {
                                     height: 46
                                     x: root.fx * parent.width - width / 2
                                     y: root.fy * parent.height - height / 2
-                                    ink: root.mint
+                                    ink: root.accent
                                     symbol: "focus"
                                 }
                             }
@@ -362,8 +364,8 @@ ApplicationWindow {
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 20
-                            width: 176; height: 32; radius: 16; color: "#cf101416"
-                            LabelText { anchors.centerIn: parent; text: "Click object to focus"; color: root.mint }
+                            width: 176; height: 32; radius: 16; color: "#df080e1c"
+                            LabelText { anchors.centerIn: parent; text: "Click object to focus"; color: root.accent }
                         }
                         Loader {
                             id: viewport
@@ -474,13 +476,13 @@ ApplicationWindow {
                                 radius: 3
                                 id: progress
                                 visible: root.busy
-                                color: "#343c3f"
+                                color: "#304766"
                                 property bool indeterminate: root.phase === "Aligning"
                                 Rectangle {
                                     visible: parent.indeterminate
                                     height: parent.height
                                     radius: 3
-                                    color: root.mint
+                                    color: root.accent
                                     width: parent.width * 0.28
                                     SequentialAnimation on x {
                                         running: root.phase === "Aligning"
@@ -494,7 +496,7 @@ ApplicationWindow {
                                     height: parent.height
                                     radius: 3
                                     width: parent.width * Math.min(1,studio.saved / Math.max(1,studio.total))
-                                    color: root.mint
+                                    color: root.accent
                                     Behavior on width { NumberAnimation { duration: 140 } }
                                 }
                             }
@@ -661,7 +663,7 @@ ApplicationWindow {
                                 radius: 6
                                 color: "transparent"
                                 border.width: root.current === index ? 2 : 1
-                                border.color: root.current === index ? root.mint : thumb.containsMouse ? root.muted : root.line
+                                border.color: root.current === index ? root.accent : thumb.containsMouse ? root.muted : root.line
                             }
                             Rectangle {
                                 x: 6; y: parent.height-height-6
