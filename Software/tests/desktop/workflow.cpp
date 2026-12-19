@@ -105,6 +105,76 @@ class Workflow : public QObject
         QTRY_COMPARE(studio.state(), "Reviewing");
         QVERIFY(!studio.cancelling());
     }
+    void geometry()
+    {
+        QTemporaryDir temp;
+        CloudView view;
+        auto path = temp.filePath("test.ply");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float "
+                   "y\nproperty float z\nelement face 1\nproperty list uchar int "
+                   "vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
+        file.close();
+        view.setSource(QUrl::fromLocalFile(path));
+        QTRY_VERIFY(view.status().contains("1 faces"));
+        view.setSource({});
+        QVERIFY(file.resize(file.size() - 6));
+        view.setSource(QUrl::fromLocalFile(path));
+        QTRY_VERIFY(view.status().contains("Cannot read"));
+    }
+    void inspectReconstruction()
+    {
+        auto dir = qEnvironmentVariable("ARC_REVIEW_SESSION");
+        if (dir.isEmpty())
+            QSKIP("Set ARC_REVIEW_SESSION to inspect a local dataset");
+        Studio studio(QFileInfo(dir).absolutePath());
+        studio.openSession(QFileInfo(dir).fileName());
+        QVERIFY(studio.saved() >= 3);
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("camera", new CameraProvider);
+        engine.rootContext()->setContextProperty("studio", &studio);
+        engine.load(QUrl("qrc:/Software/dashboard/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        QTest::qWait(700);
+        QVERIFY(window->grabWindow().save("photos.png"));
+        window->setProperty("modelView", true);
+        auto capture = [&](const QString& output, bool faces)
+        {
+            auto* view = window->findChild<CloudView*>();
+            if (!view)
+                return false;
+            QElapsedTimer timer;
+            timer.start();
+            while (view->status().startsWith("Loading") && timer.elapsed() < 20000)
+                QTest::qWait(40);
+            QTest::qWait(400);
+            qInfo() << output << view->status();
+            return view->status().contains(faces ? "faces" : "vertices") &&
+                   window->grabWindow().save(output);
+        };
+        QVERIFY(capture("points.png", false));
+        if (!studio.property("mesh").toUrl().isEmpty())
+        {
+            window->setProperty("meshView", true);
+            QVERIFY(capture("surface.png", true));
+        }
+        if (qEnvironmentVariableIsSet("ARC_TEST_ISOLATE"))
+        {
+            studio.isolate();
+            QTRY_COMPARE_WITH_TIMEOUT(studio.state(), "Reviewing", 120000);
+            qInfo() << studio.property("message");
+            QVERIFY(!studio.property("objectMesh").toUrl().isEmpty());
+        }
+        if (!studio.property("objectMesh").toUrl().isEmpty())
+        {
+            window->setProperty("meshView", true);
+            window->setProperty("objectView", true);
+            QVERIFY(capture("object.png", true));
+        }
+    }
     void fullScan()
     {
         QTemporaryDir temp;
