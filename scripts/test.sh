@@ -18,14 +18,16 @@ case "$(uname -s)" in
     fi ;;
 esac
 mkdir -p build
-src=Software/tests/backend_selection.cpp
+
 flags=(-std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
 if [[ ${SANITIZE:-0} == 1 ]]; then
   flags+=(-g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
 fi
-"$compiler" "${flags[@]}" "$src" -o build/backend_selection_test
-./build/backend_selection_test
-echo 'Backend selection tests passed'
+for src in Software/tests/*.cpp; do
+  out="build/$(basename "$src" .cpp)_test"
+  "$compiler" "${flags[@]}" "$src" -o "$out"
+  "$out"
+  echo "$src passed"
 if command -v "$tidy" >/dev/null; then
   "$tidy" "$src" -- -std=c++20
 elif [[ ${REQUIRE_TIDY:-0} == 1 ]]; then
@@ -34,3 +36,4 @@ elif [[ ${REQUIRE_TIDY:-0} == 1 ]]; then
 else
   echo 'clang-tidy unavailable. Static analysis skipped.' >&2
 fi
+done
