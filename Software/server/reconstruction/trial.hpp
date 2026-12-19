@@ -16,6 +16,7 @@ struct Trial
     std::atomic_bool& cancelled;
     std::function<void(QString)> report;
     QString gpuMatcher;
+    QString tabletopInput;
     [[nodiscard]] QString run() const;
 };
 } // namespace arc

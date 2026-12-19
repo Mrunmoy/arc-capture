@@ -177,6 +177,7 @@ void Studio::simulate()
     session.clear();
     cloud.clear();
     mesh.clear();
+    objectMesh.clear();
     frames.clear();
     tick.start(650);
     emit changed();
@@ -209,6 +210,7 @@ bool Studio::create(const QString& kind)
     frames.clear();
     cloud.clear();
     mesh.clear();
+    objectMesh.clear();
     message.clear();
     cancelled = false;
     return true;
@@ -292,8 +294,19 @@ void Studio::refresh()
     frames.clear();
     cloud.clear();
     mesh.clear();
+    objectMesh.clear();
     for (const auto& name : photos(dir + "/images"))
         frames.append(QUrl::fromLocalFile(dir + "/images/" + name));
+    for (const auto& name : QDir(dir).entryList({"object-*"}, QDir::Dirs | QDir::NoSymLinks,
+                                                QDir::Name | QDir::Reversed))
+    {
+        auto path = dir + "/" + name + "/mesh.ply";
+        if (QFileInfo(path).size() > 128)
+        {
+            objectMesh = QUrl::fromLocalFile(path);
+            break;
+        }
+    }
     const auto runs = QDir(dir).entryList({"run-*"}, QDir::Dirs, QDir::Name | QDir::Reversed);
     for (const auto file : {"dense.ply", "sparse.ply"})
     {
@@ -394,8 +407,26 @@ void Studio::align(bool dense)
             },
             Qt::QueuedConnection);
     };
+    task.setFuture(QtConcurrent::run([job = arc::Trial{binary,
+                                                       root + "/" + session,
+                                                       dense,
+                                                       cancelled,
+                                                       report,
+                                                       denseAvailable() ? engine(true) : QString(),
+                                                       {}}] { return job.run(); }));
+    emit changed();
+}
+void Studio::isolate()
+{
+    if (busy() || cloud.fileName() != "dense.ply" || !alignmentAvailable())
+        return;
+    cancelled = false;
+    mode = "Aligning";
+    message = "Isolating the object above the support plane…";
+    auto binary = engine(!QFileInfo::exists(engine(false)));
     task.setFuture(QtConcurrent::run(
-        [job = arc::Trial{binary, root + "/" + session, dense, cancelled, report,
-                          denseAvailable() ? engine(true) : QString()}] { return job.run(); }));
+        [job =
+             arc::Trial{binary, root + "/" + session, true, cancelled, {}, {}, cloud.toLocalFile()}]
+        { return job.run(); }));
     emit changed();
 }

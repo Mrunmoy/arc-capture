@@ -34,6 +34,9 @@ ApplicationWindow {
     readonly property color statusColor: phase === "Stopped" || (reviewing && !canBuild) ? "#f5bb77" : mint
     property bool modelView: false
     property bool meshView: false
+    property bool objectView: false
+    readonly property bool hasObject: studio.objectMesh.toString().length > 0
+    onHasObjectChanged: if (!hasObject) objectView = false
     readonly property bool hasMesh: studio.mesh.toString().length > 0
     onHasMeshChanged: if (!hasMesh) meshView = false
     property int selected: -1
@@ -284,14 +287,21 @@ ApplicationWindow {
                             enabled: root.hasCloud
                             tone: root.modelView ? root.mint : root.muted
                             implicitHeight: 32
-                            onClicked: { root.meshView = false; root.modelView = true }
+                            onClicked: { root.objectView = false; root.meshView = false; root.modelView = true }
                         }
                         ActionButton {
                             text: "Mesh"
                             visible: root.hasMesh
-                            quiet: !root.meshView || !root.modelView
+                            quiet: root.objectView || !root.meshView || !root.modelView
                             implicitHeight: 32
-                            onClicked: { root.meshView = true; root.modelView = true }
+                            onClicked: { root.objectView = false; root.meshView = true; root.modelView = true }
+                        }
+                        ActionButton {
+                            text: "Object"
+                            visible: root.hasObject
+                            quiet: !root.objectView || !root.modelView
+                            implicitHeight: 32
+                            onClicked: { root.objectView = true; root.meshView = true; root.modelView = true }
                         }
                         Item { Layout.fillWidth: true }
                         Kicker {
@@ -358,7 +368,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: root.hasCloud
                             visible: root.modelView
-                            sourceComponent: CloudView { source: root.meshView && root.hasMesh ? studio.mesh : studio.cloud }
+                            sourceComponent: CloudView { source: root.objectView && root.hasObject ? studio.objectMesh : root.meshView && root.hasMesh ? studio.mesh : studio.cloud }
                         }
                     }
                     RowLayout {
@@ -545,6 +555,15 @@ ApplicationWindow {
                             primary: enabled && root.hasCloud
                             enabled: root.canBuild && studio.denseAvailable
                             onClicked: studio.align(true)
+                        }
+                        ActionButton {
+                            visible: root.reviewing && studio.cloud.toString().endsWith("/dense.ply")
+                            enabled: studio.alignmentAvailable
+                            Layout.fillWidth: true
+                            text: "Remove flat base"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Save an experimental object-only mesh. Original files stay available."
+                            onClicked: studio.isolate()
                         }
                     }
                 }

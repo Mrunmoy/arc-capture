@@ -1,4 +1,5 @@
 #include "trial.hpp"
+#include "../processing/tabletop.hpp"
 
 #include <QDataStream>
 #include <QDateTime>
@@ -60,7 +61,8 @@ QString arc::Trial::run() const
     const auto total = QDir(images).entryList({"*.jpg", "*.jpeg", "*.png"}, QDir::Files).size();
     if (total < 3)
         return "Alignment needs at least three overlapping photos.";
-    const QString runName = QDateTime::currentDateTimeUtc().toString("'run-'yyyyMMdd-hhmmsszzz");
+    const QString runName = (tabletopInput.isEmpty() ? QString("run-") : QString("object-")) +
+                            QDateTime::currentDateTimeUtc().toString("yyyyMMdd-hhmmsszzz");
     if (!session.mkdir(runName))
         return "Cannot create a reconstruction folder.";
     const QString root = session.absoluteFilePath(runName);
@@ -100,6 +102,7 @@ QString arc::Trial::run() const
         }
         QElapsedTimer timer;
         timer.start();
+        qint64 lastUpdate = 0;
         while (process.state() != QProcess::NotRunning)
         {
             if (cancelled || timer.elapsed() > 4 * 60 * 60 * 1000)
@@ -110,6 +113,15 @@ QString arc::Trial::run() const
                 return false;
             }
             process.waitForFinished(150);
+            if (stage == "patch_match_stereo" && report && timer.elapsed() - lastUpdate > 1000)
+            {
+                lastUpdate = timer.elapsed();
+                auto tail = logTail(log);
+                const auto match = QRegularExpression("Processing view ([0-9]+ / [0-9]+)")
+                                       .match(tail.mid(tail.lastIndexOf("Processing view")));
+                if (match.hasMatch())
+                    report("Depth estimation · view " + match.captured(1));
+            }
         }
         if (cancelled)
         {
@@ -124,6 +136,31 @@ QString arc::Trial::run() const
         return true;
     };
 
+    auto makeMesh = [&]
+    {
+        const auto tmp = root + "/mesh.part.ply";
+        if (!execute("poisson_mesher", {"--input_path", root + "/dense.ply", "--output_path", tmp,
+                                        "--PoissonMeshing.depth", "9", "--PoissonMeshing.trim", "7",
+                                        "--PoissonMeshing.num_threads", "6"}))
+            return false;
+        if (cancelled || !validPly(tmp, true) || !QFile::rename(tmp, root + "/mesh.ply"))
+        {
+            problem = cancelled ? "Cancelled" : "Could not publish surface mesh. See " + log;
+            return false;
+        }
+        return true;
+    };
+    if (!tabletopInput.isEmpty())
+    {
+        if (report)
+            report("Removing the support plane…");
+        auto error = isolateTabletop(tabletopInput, root + "/dense.ply", cancelled);
+        if (!error.isEmpty())
+            return error;
+        if (!makeMesh())
+            return problem;
+        return "Object mesh ready. Inspect the base for missing detail.";
+    }
     auto match = [&]()
     {
         auto attempt = [&](bool gpu)
@@ -216,12 +253,7 @@ QString arc::Trial::run() const
         !execute("stereo_fusion",
                  {"--workspace_path", work, "--output_path", root + "/dense.part.ply",
                   "--input_type", "geometric", "--StereoFusion.num_threads", "6"}) ||
-        !publish("dense") ||
-        !execute("poisson_mesher",
-                 {"--input_path", root + "/dense.ply", "--output_path", root + "/mesh.part.ply",
-                  "--PoissonMeshing.depth", "9", "--PoissonMeshing.trim", "7",
-                  "--PoissonMeshing.num_threads", "6"}) ||
-        !publish("mesh", true))
+        !publish("dense") || !makeMesh())
         return summary + " · " + problem;
     return record(summary + " · Mesh ready");
 }

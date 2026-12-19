@@ -52,6 +52,7 @@ class Studio : public QObject
     Q_PROPERTY(bool alignmentAvailable READ alignmentAvailable CONSTANT)
     Q_PROPERTY(QStringList sessions READ sessions NOTIFY sessionsChanged)
     Q_PROPERTY(QString session MEMBER session NOTIFY changed)
+    Q_PROPERTY(QUrl objectMesh MEMBER objectMesh NOTIFY changed)
     Q_PROPERTY(QUrl mesh MEMBER mesh NOTIFY changed)
     Q_PROPERTY(QUrl cloud MEMBER cloud NOTIFY changed)
     Q_PROPERTY(bool denseAvailable READ denseAvailable CONSTANT)
@@ -99,6 +100,7 @@ class Studio : public QObject
     Q_INVOKABLE void openSession(const QString& name);
     Q_INVOKABLE void importFolder(const QUrl& source);
     Q_INVOKABLE void align(bool dense);
+    Q_INVOKABLE void isolate();
     Q_INVOKABLE void cancelJob()
     {
         if (mode == "Importing" || mode == "Aligning")
@@ -121,7 +123,7 @@ class Studio : public QObject
     int importCount = 0;
     QStringList catalogue;
     void updateCatalogue();
-    QUrl cloud, mesh;
+    QUrl cloud, mesh, objectMesh;
     arc::Scan scan;
     QTimer tick;
     QFutureWatcher<QString> task;
