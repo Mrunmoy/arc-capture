@@ -267,13 +267,24 @@ void Studio::align(bool dense)
             {
                 if (mode == "Aligning")
                 {
-                    message = progress;
+                    static const QMap<QString, QString> labels{
+                        {"feature_extractor", "Finding distinctive details in the photos…"},
+                        {"exhaustive_matcher", "Matching features across image pairs…"},
+                        {"mapper", "Estimating camera positions…"},
+                        {"model_analyzer", "Measuring alignment quality…"},
+                        {"model_converter", "Saving the sparse point cloud…"},
+                        {"image_undistorter", "Removing lens distortion…"},
+                        {"patch_match_stereo", "Estimating depth on the GPU…"},
+                        {"stereo_fusion", "Combining depth maps into a dense cloud…"},
+                        {"poisson_mesher", "Building the surface mesh…"}};
+                    message = labels.value(progress, progress);
                     emit changed();
                 }
             },
             Qt::QueuedConnection);
     };
-    task.setFuture(QtConcurrent::run([job = arc::Trial{binary, root + "/" + session, dense,
-                                                       cancelled, report}] { return job.run(); }));
+    task.setFuture(QtConcurrent::run(
+        [job = arc::Trial{binary, root + "/" + session, dense, cancelled, report,
+                          denseAvailable() ? engine(true) : QString()}] { return job.run(); }));
     emit changed();
 }

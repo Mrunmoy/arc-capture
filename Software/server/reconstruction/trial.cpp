@@ -69,6 +69,7 @@ QString arc::Trial::run() const
     if (!QDir().mkpath(sparse))
         return "Cannot create the sparse output folder.";
     QString problem;
+    QString executable = binary;
     auto execute = [&](const QString& stage, QStringList args)
     {
         if (cancelled)
@@ -91,7 +92,7 @@ QString arc::Trial::run() const
         process.setProcessChannelMode(QProcess::MergedChannels);
         process.setStandardOutputFile(log, QIODevice::Append);
         args.prepend(stage);
-        process.start(binary, args);
+        process.start(executable, args);
         if (!process.waitForStarted(10000))
         {
             problem = "Cannot launch COLMAP. " + process.errorString();
@@ -123,13 +124,32 @@ QString arc::Trial::run() const
         return true;
     };
 
+    auto match = [&]()
+    {
+        auto attempt = [&](bool gpu)
+        {
+            return execute("exhaustive_matcher",
+                           {"--database_path", db, "--FeatureMatching.use_gpu", gpu ? "1" : "0",
+                            "--FeatureMatching.num_threads", "6"});
+        };
+        if (!gpuMatcher.isEmpty())
+        {
+            executable = gpuMatcher;
+            const bool ok = attempt(true);
+            executable = binary;
+            if (ok || cancelled)
+                return ok;
+            if (report)
+                report("GPU matching unavailable. Retrying on CPU.");
+        }
+        return attempt(false);
+    };
     // Let COLMAP group images by camera metadata. Folder imports can contain mixed lenses.
     if (!execute("feature_extractor",
                  {"--database_path", db, "--image_path", images, "--FeatureExtraction.use_gpu", "0",
                   "--FeatureExtraction.max_image_size", "1600", "--FeatureExtraction.num_threads",
                   "6", "--SiftExtraction.max_num_features", "4096"}) ||
-        !execute("exhaustive_matcher", {"--database_path", db, "--FeatureMatching.use_gpu", "0",
-                                        "--FeatureMatching.num_threads", "6"}) ||
+        !match() ||
         !execute("mapper", {"--database_path", db, "--image_path", images, "--output_path", sparse,
                             "--Mapper.min_model_size", "3", "--Mapper.num_threads", "6"}))
         return problem;

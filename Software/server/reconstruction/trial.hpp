@@ -15,6 +15,7 @@ struct Trial
     bool dense = false;
     std::atomic_bool& cancelled;
     std::function<void(QString)> report;
+    QString gpuMatcher;
     [[nodiscard]] QString run() const;
 };
 } // namespace arc
