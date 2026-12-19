@@ -19,10 +19,13 @@ QStringList photos(const QString& path)
     return QDir(path).entryList({"*.jpg", "*.jpeg", "*.png"}, QDir::Files | QDir::NoSymLinks,
                                 QDir::Name);
 }
-QString copyPhotos(QString source, QString dest, std::atomic_bool& cancelled)
+QString copyPhotos(QString source, QString dest, std::atomic_bool& cancelled,
+                   const std::function<void(int, QUrl)>& progress)
 {
     int copied = 0, skipped = 0;
-    for (const auto& name : photos(source))
+    const auto names = photos(source);
+    progress(int(names.size()), {});
+    for (const auto& name : names)
     {
         if (cancelled)
             break;
@@ -35,8 +38,14 @@ QString copyPhotos(QString source, QString dest, std::atomic_bool& cancelled)
             continue;
         }
         auto target = dest + "/" + name;
-        if (!QFile::copy(path, target + ".partial") || !QFile::rename(target + ".partial", target))
+        if (!QFile::copy(path, target + ".partial"))
             return "Copy failed for " + name + ". Check available disk space.";
+        if (!QFile::rename(target + ".partial", target))
+        {
+            QFile::remove(target + ".partial");
+            return "Could not save " + name;
+        }
+        progress(int(names.size()), QUrl::fromLocalFile(target));
         ++copied;
     }
     return QString(cancelled ? "Cancelled · %1 copied · %2 unreadable"
@@ -46,8 +55,11 @@ QString copyPhotos(QString source, QString dest, std::atomic_bool& cancelled)
 }
 } // namespace
 
-Studio::Studio(QString dataRoot) : root(std::move(dataRoot))
+Studio::Studio(QString dataRoot) : root(QDir(dataRoot).absolutePath())
 {
+    connect(&frames, &QAbstractItemModel::rowsInserted, this, &Studio::framesChanged);
+    connect(&frames, &QAbstractItemModel::modelReset, this, &Studio::framesChanged);
+    updateCatalogue();
     tick.setSingleShot(true);
     connect(&tick, &QTimer::timeout, this, &Studio::step);
     connect(&task, &QFutureWatcher<QString>::finished, this,
@@ -71,8 +83,26 @@ Studio::Studio(QString dataRoot) : root(std::move(dataRoot))
                 }
                 else
                 {
+                    const bool imported = mode == "Importing";
                     mode = "Reviewing";
-                    refresh();
+                    if (!imported)
+                        refresh();
+                    if (!saved())
+                    {
+                        QDir dir(root + "/" + session);
+                        if (dir.rmdir("images"))
+                            QDir(root).rmdir(session);
+                        session.clear();
+                        updateCatalogue();
+                        emit changed();
+                        return;
+                    }
+                    if (!imported && (cancelled || !message.contains("aligned") ||
+                                      message.contains("failed") || message.contains("Cancelled")))
+                    {
+                        emit changed();
+                        return;
+                    }
                     QSaveFile result(root + "/" + session + "/summary.txt");
                     if (result.open(QIODevice::WriteOnly))
                     {
@@ -103,13 +133,23 @@ bool Studio::busy() const
     return s == "Moving" || s == "Uploading" || s == "Stopping" || s == "Aligning" ||
            s == "Importing";
 }
+bool Studio::alignmentAvailable() const
+{
+    return QFileInfo::exists(engine(false)) || denseAvailable();
+}
 bool Studio::denseAvailable() const
 {
     return QFileInfo::exists(engine(true));
 }
 QStringList Studio::sessions() const
 {
-    return QDir(root).entryList({"Scan-*", "Import-*"}, QDir::Dirs | QDir::NoSymLinks, QDir::Time);
+    return catalogue;
+}
+void Studio::updateCatalogue()
+{
+    catalogue =
+        QDir(root).entryList({"Scan-*", "Import-*"}, QDir::Dirs | QDir::NoSymLinks, QDir::Time);
+    emit sessionsChanged();
 }
 QUrl Studio::directory() const
 {
@@ -117,8 +157,10 @@ QUrl Studio::directory() const
 }
 QUrl Studio::preview() const
 {
+    if (state() == "Searching" || (state() == "Stopped" && saved() == 0))
+        return {};
     if (mode == "Reviewing" || mode == "Aligning" || mode == "Importing")
-        return frames.isEmpty() ? QUrl() : frames.last();
+        return frames.items.isEmpty() ? QUrl() : frames.items.last();
     return QUrl("image://camera/" +
                 QString::number(scan.total()
                                     ? double(qMin(scan.saved(), scan.total() - 1)) / scan.total()
@@ -133,13 +175,14 @@ void Studio::simulate()
     message.clear();
     session.clear();
     cloud.clear();
+    mesh.clear();
     frames.clear();
     tick.start(650);
     emit changed();
 }
 void Studio::focus(double x, double y)
 {
-    if (x >= 0 && y >= 0 && x <= 1 && y <= 1 && scan.focus())
+    if (mode.isEmpty() && x >= 0 && y >= 0 && x <= 1 && y <= 1 && scan.focus())
         emit changed();
 }
 bool Studio::create(const QString& kind)
@@ -152,8 +195,10 @@ bool Studio::create(const QString& kind)
         return false;
     }
     session = name;
+    updateCatalogue();
     frames.clear();
     cloud.clear();
+    mesh.clear();
     message.clear();
     cancelled = false;
     return true;
@@ -172,7 +217,17 @@ void Studio::stop()
         return;
     scan.stop();
     if (scan.phase() == Phase::Stopped)
+    {
         tick.stop();
+        if (!saved() && !session.isEmpty())
+        {
+            QDir dir(root + "/" + session);
+            if (dir.rmdir("images"))
+                QDir(root).rmdir(session);
+            session.clear();
+            updateCatalogue();
+        }
+    }
     emit changed();
 }
 void Studio::step()
@@ -207,16 +262,21 @@ void Studio::refresh()
     auto dir = root + "/" + session;
     frames.clear();
     cloud.clear();
+    mesh.clear();
     for (const auto& name : photos(dir + "/images"))
         frames.append(QUrl::fromLocalFile(dir + "/images/" + name));
-    for (const auto& run : QDir(dir).entryList({"run-*"}, QDir::Dirs, QDir::Name | QDir::Reversed))
+    const auto runs = QDir(dir).entryList({"run-*"}, QDir::Dirs, QDir::Name | QDir::Reversed);
+    for (const auto file : {"dense.ply", "sparse.ply"})
     {
-        for (const auto file : {"dense.ply", "sparse.ply"})
+        for (const auto& run : runs)
         {
             auto path = dir + "/" + run + "/" + file;
             if (QFileInfo(path).size() > 128)
             {
                 cloud = QUrl::fromLocalFile(path);
+                auto surface = dir + "/" + run + "/mesh.ply";
+                if (QFileInfo(surface).size() > 128)
+                    mesh = QUrl::fromLocalFile(surface);
                 return;
             }
         }
@@ -230,7 +290,10 @@ void Studio::openSession(const QString& name)
     mode = "Reviewing";
     session = name;
     refresh();
-    QFile result(root + "/" + session + "/summary.txt");
+    QString summary = QFileInfo(cloud.toLocalFile()).absolutePath() + "/summary.txt";
+    if (cloud.isEmpty() || !QFileInfo::exists(summary))
+        summary = root + "/" + session + "/summary.txt";
+    QFile result(summary);
     message = result.open(QIODevice::ReadOnly) ? QString::fromUtf8(result.read(4096)) : QString();
     emit changed();
 }
@@ -241,15 +304,32 @@ void Studio::importFolder(const QUrl& source)
     tick.stop();
     mode = "Importing";
     message = "Checking and copying photos";
-    task.setFuture(QtConcurrent::run(copyPhotos, source.toLocalFile(),
-                                     root + "/" + session + "/images", std::ref(cancelled)));
+    importCount = 0;
+    auto progress = [this](int total, QUrl url)
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this, total, url]
+            {
+                if (mode != "Importing")
+                    return;
+                importCount = total;
+                if (!url.isEmpty())
+                    frames.append(url);
+                emit changed();
+            },
+            Qt::QueuedConnection);
+    };
+    task.setFuture(QtConcurrent::run(
+        [this, src = source.toLocalFile(), dest = root + "/" + session + "/images", progress]
+        { return copyPhotos(src, dest, cancelled, progress); }));
     emit changed();
 }
 void Studio::align(bool dense)
 {
     if (busy() || saved() < 3 || session.isEmpty())
         return;
-    auto binary = engine(dense);
+    auto binary = engine(dense || !QFileInfo::exists(engine(false)));
     if (!QFileInfo::exists(binary))
     {
         message = "COLMAP unavailable. See setup instructions.";
@@ -265,7 +345,7 @@ void Studio::align(bool dense)
             this,
             [this, progress]
             {
-                if (mode == "Aligning")
+                if (mode == "Aligning" && !cancelled)
                 {
                     static const QMap<QString, QString> labels{
                         {"feature_extractor", "Finding distinctive details in the photos…"},

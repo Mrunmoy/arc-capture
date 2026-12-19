@@ -21,7 +21,7 @@ ApplicationWindow {
     readonly property color muted: "#a0aaae"
     readonly property color panel: "#1a1e21"
     readonly property color line: "#30363a"
-    readonly property bool compact: height < 760
+    readonly property bool compact: height < 800
     readonly property int pad: compact ? 14 : 20
     readonly property string phase: studio.state
     readonly property bool live: ["Preview", "Ready"].includes(phase)
@@ -32,6 +32,9 @@ ApplicationWindow {
     readonly property bool hasCloud: studio.cloud.toString().length > 0
     readonly property bool canBuild: reviewing && studio.saved >= 3
     property bool modelView: false
+    property bool meshView: false
+    readonly property bool hasMesh: studio.mesh.toString().length > 0
+    onHasMeshChanged: if (!hasMesh) meshView = false
     property int selected: -1
     property real fx: 0.5
     property real fy: 0.5
@@ -39,12 +42,13 @@ ApplicationWindow {
     property string activeSession: studio.session
     readonly property int current: selected >= 0 && selected < studio.saved ? selected : studio.saved - 1
     readonly property bool showingFrame: current >= 0 && (selected >= 0 || reviewing || job)
-    readonly property url picture: showingFrame ? studio.frames[current] : studio.preview
+    readonly property url picture: showingFrame && current < studio.frames.length ? studio.frames[current] :
+        (live || scanning ? studio.preview : "")
 
     onActiveSessionChanged: {
         selected = -1
         modelView = false
-        if (strip) strip.positionViewAtBeginning()
+        if (strip) Qt.callLater(strip.revealCurrent)
     }
     onHasCloudChanged: if (!hasCloud) modelView = false
     onPhaseChanged: {
@@ -194,7 +198,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: root.busy
+        enabled: root.busy && !studio.cancelling
         onActivated: root.scanning ? studio.stop() : studio.cancelJob()
     }
 
@@ -214,7 +218,10 @@ ApplicationWindow {
                 implicitHeight: 38
                 enabled: !root.busy && count > 0
                 model: studio.sessions
-                currentIndex: studio.sessions.indexOf(studio.session)
+                Binding on currentIndex {
+                    value: studio.sessions.indexOf(studio.session)
+                    delayed: true
+                }
                 displayText: studio.session || (count > 0 ? "Open saved session" : "No saved sessions")
                 Accessible.name: "Saved sessions"
                 onActivated: index => studio.openSession(textAt(index))
@@ -270,18 +277,25 @@ ApplicationWindow {
                             onClicked: root.modelView = false
                         }
                         ActionButton {
-                            text: "3D model"
+                            text: root.hasMesh ? "Points" : "3D model"
                             symbol: "cube"
-                            quiet: !root.modelView
+                            quiet: !root.modelView || root.meshView
                             enabled: root.hasCloud
                             tone: root.modelView ? root.mint : root.muted
                             implicitHeight: 32
-                            onClicked: root.modelView = true
+                            onClicked: { root.meshView = false; root.modelView = true }
+                        }
+                        ActionButton {
+                            text: "Mesh"
+                            visible: root.hasMesh
+                            quiet: !root.meshView || !root.modelView
+                            implicitHeight: 32
+                            onClicked: { root.meshView = true; root.modelView = true }
                         }
                         Item { Layout.fillWidth: true }
                         Kicker {
                             Layout.rightMargin: 7
-                            text: root.modelView ? "3D VIEW" : root.showingFrame ? "FRAME  " + (root.current + 1) + "  /  " + studio.saved : "SIMULATOR"
+                            text: root.modelView ? "3D VIEW" : root.showingFrame ? "FRAME  " + (root.current + 1) + "  /  " + studio.saved : root.reviewing || root.job ? "NO PHOTOS" : "SIMULATOR"
                             color: root.modelView || !root.showingFrame ? root.mint : root.muted
                         }
                     }
@@ -293,10 +307,11 @@ ApplicationWindow {
                         clip: true
                         Image {
                             id: preview
+                            objectName: "cameraPreview"
                             anchors.fill: parent
                             visible: !root.modelView
                             asynchronous: true
-                            retainWhileLoading: true
+                            retainWhileLoading: root.scanning
                             autoTransform: true
                             sourceSize.width: 1920
                             source: root.picture
@@ -327,13 +342,14 @@ ApplicationWindow {
                             anchors.centerIn: parent
                             visible: !root.modelView && (preview.status === Image.Null || preview.status === Image.Error)
                             color: root.muted
-                            text: preview.status === Image.Error ? "Preview unavailable" : root.phase === "Searching" ? "Looking for the simulated camera…" : "No photos yet"
+                            text: preview.status === Image.Error ? "Preview unavailable" : root.phase === "Searching" ? "Looking for the simulated camera…" : root.phase === "Stopped" ? "Stopped before the first photo" : "No photos yet"
                         }
                         Loader {
                             id: viewport
                             anchors.fill: parent
-                            active: root.modelView && root.hasCloud
-                            sourceComponent: CloudView { source: studio.cloud }
+                            active: root.hasCloud
+                            visible: root.modelView
+                            sourceComponent: CloudView { source: root.meshView && root.hasMesh ? studio.mesh : studio.cloud }
                         }
                     }
                     RowLayout {
@@ -346,7 +362,7 @@ ApplicationWindow {
                             text: root.modelView && viewport.item ? viewport.item.status :
                                 root.live ? (root.phase === "Ready" ? "Focus set. Click again to adjust." : "Click the object to set focus.") :
                                 root.showingFrame ? decodeURIComponent(root.picture.toString().split("/").pop()) :
-                                root.scanning ? "Simulated camera feed" : "Waiting for a photo"
+                                root.scanning ? "Simulated camera feed" : root.reviewing ? "No saved photos" : "Waiting for a photo"
                         }
                         ActionButton {
                             visible: root.modelView || (root.scanning && root.selected >= 0)
@@ -365,114 +381,147 @@ ApplicationWindow {
             Surface {
                 Layout.preferredWidth: Math.min(346, root.width * 0.30)
                 Layout.fillHeight: true
-                ColumnLayout {
+                Flickable {
+                    id: inspector
                     anchors.fill: parent
                     anchors.margins: root.pad
-                    spacing: root.compact ? 9 : 14
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Kicker { text: root.reviewing || root.job ? "SESSION" : "CAPTURE" }
-                        Item { Layout.fillWidth: true }
-                        Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.mint }
-                        LabelText { text: root.phase; color: root.mint; font.pixelSize: 13 }
-                    }
-                    LabelText {
-                        Layout.fillWidth: true
-                        text: root.reviewing || root.job ? "Photo review" : "Camera simulator"
-                        font.weight: Font.DemiBold
-                        font.pixelSize: root.compact ? 21 : 24
-                    }
-                    Hint {
-                        Layout.fillWidth: true
-                        text: studio.message || ({
-                            "Searching": "Waiting for the simulated camera…",
-                            "Preview": "Click the object in the preview to focus, then start your scan.",
-                            "Ready": "Focus set. Choose how many views to capture in a full rotation.",
-                            "Moving": "Moving to the next simulated viewpoint…",
-                            "Uploading": "Saving a simulated frame…",
-                            "Stopping": "Finishing the current frame…",
-                            "Stopped": "Scan stopped. All saved photos are available for review.",
-                            "Complete": "Capture complete. Select a photo below to inspect it.",
-                            "Reviewing": "Select a photo below to inspect it."
-                        })[root.phase] || ""
-                        wrapMode: Text.Wrap
-                        maximumLineCount: root.compact ? 3 : 5
-                        font.pixelSize: 13
-                        ToolTip.visible: hoveredMessage.hovered && truncated
-                        ToolTip.text: text
-                        HoverHandler { id: hoveredMessage }
-                    }
-                    RowLayout {
-                        visible: !root.reviewing && !root.job && !root.scanning
-                        Layout.fillWidth: true
-                        LabelText { text: "Frames"; Layout.fillWidth: true }
-                        ActionButton { symbol: "minus"; Accessible.name: "Decrease frame count"; enabled: root.planned > 6; onClicked: root.planned -= 6 }
-                        LabelText { text: root.planned; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 38; font.weight: Font.DemiBold }
-                        ActionButton { symbol: "plus"; Accessible.name: "Increase frame count"; enabled: root.planned < 120; onClicked: root.planned += 6 }
-                    }
+                    clip: true
+                    contentWidth: width
+                    contentHeight: Math.max(height, root.compact ? 435 : 510)
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
                     ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: root.scanning || root.reviewing || root.job
-                        spacing: 8
+                        id: controls
+                        width: inspector.width
+                        height: inspector.contentHeight
+                        spacing: root.compact ? 8 : 12
                         RowLayout {
                             Layout.fillWidth: true
-                            LabelText { text: "Saved photos"; Layout.fillWidth: true }
-                            LabelText { text: studio.saved + (studio.total > studio.saved ? " / " + studio.total : ""); font.weight: Font.DemiBold }
+                            Kicker { text: root.reviewing || root.job ? "SESSION" : "CAPTURE" }
+                            Item { Layout.fillWidth: true }
+                            Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.mint }
+                            LabelText { text: studio.cancelling ? "Cancelling…" : root.phase; color: root.mint; font.pixelSize: 13 }
                         }
-                        Rectangle {
+                        LabelText {
                             Layout.fillWidth: true
-                            implicitHeight: 6
-                            radius: 3
-                            color: "#343c3f"
+                            text: root.phase === "Importing" ? "Importing photos" :
+                                root.phase === "Aligning" ? "Reconstruction" :
+                                root.reviewing ? "Photo review" : "Camera simulator"
+                            font.weight: Font.DemiBold
+                            font.pixelSize: root.compact ? 21 : 24
+                        }
+                        Hint {
+                            Layout.fillWidth: true
+                            text: studio.message || ({
+                                "Searching": "Waiting for the simulated camera…",
+                                "Preview": "Click the object in the preview to focus, then start your scan.",
+                                "Ready": "Focus set. Choose how many views to capture in a full rotation.",
+                                "Moving": "Moving to the next simulated viewpoint…",
+                                "Uploading": "Saving a simulated frame…",
+                                "Stopping": "Finishing the current frame…",
+                                "Stopped": studio.saved ? "Scan stopped. All saved photos are available for review." : "No photos were saved. Start a new simulation to try again.",
+                                "Complete": "Capture complete. Select a photo below to inspect it.",
+                                "Reviewing": studio.saved ? "Select a photo below to inspect it." : "This session has no saved photos."
+                            })[root.phase] || ""
+                            wrapMode: Text.Wrap
+                            maximumLineCount: root.compact ? 3 : 4
+                            font.pixelSize: 13
+                            ToolTip.visible: hoveredMessage.hovered && truncated
+                            ToolTip.text: text
+                            HoverHandler { id: hoveredMessage }
+                        }
+                        RowLayout {
+                            visible: !root.reviewing && !root.job && !root.scanning
+                            Layout.fillWidth: true
+                            LabelText { text: "Frames"; Layout.fillWidth: true }
+                            ActionButton { symbol: "minus"; Accessible.name: "Decrease frame count"; enabled: root.planned > 6; onClicked: root.planned -= 6 }
+                            LabelText { text: root.planned; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 38; font.weight: Font.DemiBold }
+                            ActionButton { symbol: "plus"; Accessible.name: "Increase frame count"; enabled: root.planned < 120; onClicked: root.planned += 6 }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            visible: root.scanning || root.reviewing || root.job
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                LabelText { text: "Saved photos"; Layout.fillWidth: true }
+                                LabelText { text: studio.saved + (root.phase === "Importing" || studio.total > studio.saved ? " / " + studio.total : ""); font.weight: Font.DemiBold }
+                            }
                             Rectangle {
-                                height: parent.height
+                                Layout.fillWidth: true
+                                implicitHeight: 6
                                 radius: 3
-                                width: parent.width * Math.min(1,studio.saved / Math.max(1,studio.total))
-                                color: root.mint
-                                Behavior on width { NumberAnimation { duration: 140 } }
+                                id: progress
+                                color: "#343c3f"
+                                property bool indeterminate: root.phase === "Aligning"
+                                Rectangle {
+                                    visible: parent.indeterminate
+                                    height: parent.height
+                                    radius: 3
+                                    color: root.mint
+                                    width: parent.width * 0.28
+                                    SequentialAnimation on x {
+                                        running: root.phase === "Aligning"
+                                        loops: Animation.Infinite
+                                        NumberAnimation { from: 0; to: progress.width * 0.72; duration: 900; easing.type: Easing.InOutSine }
+                                        NumberAnimation { from: progress.width * 0.72; to: 0; duration: 900; easing.type: Easing.InOutSine }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: !parent.indeterminate
+                                    height: parent.height
+                                    radius: 3
+                                    width: parent.width * Math.min(1,studio.saved / Math.max(1,studio.total))
+                                    color: root.mint
+                                    Behavior on width { NumberAnimation { duration: 140 } }
+                                }
                             }
                         }
-                    }
-                    ActionButton {
-                        visible: !root.reviewing
-                        Layout.fillWidth: true
-                        implicitHeight: root.compact ? 39 : 46
-                        danger: root.busy
-                        primary: !danger
-                        enabled: root.phase === "Ready" || (root.busy && root.phase !== "Stopping")
-                        symbol: danger ? "stop" : "play"
-                        text: root.job ? "Cancel job" : root.phase === "Stopping" ? "Stopping…" : root.scanning ? "Stop scan" : "Start scan"
-                        onClicked: {
-                            if (root.scanning) studio.stop()
-                            else if (root.job) studio.cancelJob()
-                            else studio.start(root.planned)
+                        ActionButton {
+                            visible: !root.reviewing
+                            Layout.fillWidth: true
+                            implicitHeight: root.compact ? 39 : 46
+                            objectName: "captureButton"
+                            danger: root.busy
+                            primary: !danger
+                            enabled: root.phase === "Ready" || (root.busy && !studio.cancelling && root.phase !== "Stopping")
+                            symbol: danger ? "stop" : "play"
+                            text: studio.cancelling ? "Cancelling…" : root.job ? "Cancel job" : root.phase === "Stopping" ? "Stopping…" : root.scanning ? "Stop scan" : "Start scan"
+                            onClicked: {
+                                if (root.scanning) studio.stop()
+                                else if (root.job) studio.cancelJob()
+                                else studio.start(root.planned)
+                            }
                         }
-                    }
-                    Item { Layout.fillHeight: true }
-                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.line }
-                    Kicker { text: "RECONSTRUCTION" }
-                    Hint {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: !root.canBuild ? "Use at least 3 overlapping photos for alignment." :
-                            studio.denseAvailable ? "Align photos for a point cloud or build a surface mesh." :
-                            "Sparse alignment available. Dense processing is unavailable."
-                    }
-                    ActionButton {
-                        Layout.fillWidth: true
-                        symbol: "focus"
-                        text: "Align photos"
-                        primary: enabled && !root.hasCloud
-                        enabled: root.canBuild
-                        onClicked: studio.align(false)
-                    }
-                    ActionButton {
-                        Layout.fillWidth: true
-                        symbol: "cube"
-                        text: "Build mesh"
-                        primary: enabled && root.hasCloud
-                        enabled: root.canBuild && studio.denseAvailable
-                        onClicked: studio.align(true)
+                        Item { Layout.fillHeight: true }
+                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.line }
+                        Kicker { text: "RECONSTRUCTION" }
+                        Hint {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: !studio.alignmentAvailable && !studio.denseAvailable ? "Install COLMAP to enable reconstruction." :
+                                root.job ? "You can keep browsing photos while this job runs." :
+                                !root.canBuild ? "Use at least 3 overlapping photos for alignment." :
+                                !studio.alignmentAvailable ? "Only the dense reconstruction backend is available." :
+                                studio.denseAvailable ? "Align photos for a point cloud or build a surface mesh." :
+                                "Sparse alignment available. Dense processing is unavailable."
+                        }
+                        ActionButton {
+                            Layout.fillWidth: true
+                            symbol: "focus"
+                            text: "Align photos"
+                            primary: enabled && !root.hasCloud
+                            enabled: root.canBuild && studio.alignmentAvailable
+                            onClicked: studio.align(false)
+                        }
+                        ActionButton {
+                            Layout.fillWidth: true
+                            symbol: "cube"
+                            text: "Build mesh"
+                            primary: enabled && root.hasCloud
+                            enabled: root.canBuild && studio.denseAvailable
+                            onClicked: studio.align(true)
+                        }
                     }
                 }
             }
@@ -526,21 +575,43 @@ ApplicationWindow {
                         clip: true
                         orientation: ListView.Horizontal
                         spacing: 9
-                        model: studio.frames
+                        model: studio.gallery
                         currentIndex: root.current
                         highlightRangeMode: ListView.NoHighlightRange
-                        onCountChanged: if (root.scanning && root.selected < 0) Qt.callLater(() => strip.positionViewAtEnd())
+                        function revealCurrent() {
+                            if (root.current >= 0 && root.current < count)
+                                positionViewAtIndex(root.current, ListView.Contain)
+                            else if (!count) positionViewAtBeginning()
+                        }
+                        onCountChanged: if (root.selected < 0) Qt.callLater(revealCurrent)
+                        onCurrentIndexChanged: Qt.callLater(revealCurrent)
+                        onWidthChanged: Qt.callLater(revealCurrent)
+                        onHeightChanged: Qt.callLater(revealCurrent)
+                        WheelHandler {
+                            target: null
+                            onWheel: event => {
+                                const pixels = event.pixelDelta
+                                const delta = pixels.x || pixels.y ||
+                                    ((event.angleDelta.x || event.angleDelta.y) / 120) * strip.height * 1.5
+                                if (delta && strip.contentWidth > strip.width) {
+                                    strip.cancelFlick()
+                                    strip.contentX = Math.min(strip.originX + strip.contentWidth - strip.width,
+                                        Math.max(strip.originX,strip.contentX - delta))
+                                    event.accepted = true
+                                }
+                            }
+                        }
                         ScrollBar.horizontal: ScrollBar {}
                         delegate: Item {
                             required property int index
-                            required property url modelData
+                            required property url photoUrl
                             height: strip.height - 5
                             width: height * 1.48
                             Image {
                                 anchors.fill: parent
                                 anchors.margins: 3
                                 fillMode: Image.PreserveAspectFit
-                                source: modelData
+                                source: photoUrl
                                 asynchronous: true
                                 sourceSize.width: 240
                                 autoTransform: true

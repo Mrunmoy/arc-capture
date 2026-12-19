@@ -1,10 +1,42 @@
 #pragma once
 #include "../server/capture/scan.hpp"
+#include <QAbstractListModel>
 #include <QFutureWatcher>
 #include <QTimer>
 #include <QUrl>
 #include <atomic>
 
+class Gallery final : public QAbstractListModel
+{
+  public:
+    int rowCount(const QModelIndex& parent = {}) const override
+    {
+        return parent.isValid() ? 0 : int(items.size());
+    }
+    QHash<int, QByteArray> roleNames() const override
+    {
+        return {{Qt::UserRole, "photoUrl"}};
+    }
+    QVariant data(const QModelIndex& index, int role) const override
+    {
+        if (role != Qt::UserRole || index.row() < 0 || index.row() >= items.size())
+            return {};
+        return items.at(index.row());
+    }
+    void append(const QUrl& url)
+    {
+        beginInsertRows({}, rowCount(), rowCount());
+        items.append(url);
+        endInsertRows();
+    }
+    void clear()
+    {
+        beginResetModel();
+        items.clear();
+        endResetModel();
+    }
+    QList<QUrl> items;
+};
 class Studio : public QObject
 {
     Q_OBJECT
@@ -13,9 +45,13 @@ class Studio : public QObject
     Q_PROPERTY(int total READ total NOTIFY changed)
     Q_PROPERTY(int saved READ saved NOTIFY changed)
     Q_PROPERTY(QUrl preview READ preview NOTIFY changed)
-    Q_PROPERTY(QList<QUrl> frames MEMBER frames NOTIFY changed)
-    Q_PROPERTY(QStringList sessions READ sessions NOTIFY changed)
+    Q_PROPERTY(QList<QUrl> frames READ urls NOTIFY framesChanged)
+    Q_PROPERTY(QAbstractItemModel* gallery READ gallery CONSTANT)
+    Q_PROPERTY(bool cancelling READ cancelling NOTIFY changed)
+    Q_PROPERTY(bool alignmentAvailable READ alignmentAvailable CONSTANT)
+    Q_PROPERTY(QStringList sessions READ sessions NOTIFY sessionsChanged)
     Q_PROPERTY(QString session MEMBER session NOTIFY changed)
+    Q_PROPERTY(QUrl mesh MEMBER mesh NOTIFY changed)
     Q_PROPERTY(QUrl cloud MEMBER cloud NOTIFY changed)
     Q_PROPERTY(bool denseAvailable READ denseAvailable CONSTANT)
     Q_PROPERTY(QUrl directory READ directory NOTIFY changed)
@@ -25,12 +61,27 @@ class Studio : public QObject
     QString state() const;
     int total() const
     {
-        return mode.isEmpty() ? scan.total() : saved();
+        return mode == "Importing"                    ? importCount
+               : (mode.isEmpty() || mode == "Saving") ? scan.total()
+                                                      : saved();
     }
     int saved() const
     {
-        return int(frames.size());
+        return frames.rowCount();
     }
+    QList<QUrl> urls() const
+    {
+        return frames.items;
+    }
+    QAbstractItemModel* gallery()
+    {
+        return &frames;
+    }
+    bool cancelling() const
+    {
+        return cancelled && busy();
+    }
+    bool alignmentAvailable() const;
     QUrl preview() const;
     QStringList sessions() const;
     QUrl directory() const;
@@ -44,15 +95,25 @@ class Studio : public QObject
     Q_INVOKABLE void align(bool dense);
     Q_INVOKABLE void cancelJob()
     {
-        cancelled = true;
+        if (mode == "Importing" || mode == "Aligning")
+        {
+            cancelled = true;
+            message = "Cancelling…";
+            emit changed();
+        }
     }
   signals:
     void changed();
+    void framesChanged();
+    void sessionsChanged();
 
   private:
     QString root, session, mode, message;
-    QList<QUrl> frames;
-    QUrl cloud;
+    Gallery frames;
+    int importCount = 0;
+    QStringList catalogue;
+    void updateCatalogue();
+    QUrl cloud, mesh;
     arc::Scan scan;
     QTimer tick;
     QFutureWatcher<QString> task;

@@ -182,6 +182,11 @@ QString arc::Trial::run() const
     // Publish only finished files so a cancelled job cannot expose a truncated PLY.
     auto publish = [&](const QString& name, bool mesh = false)
     {
+        if (cancelled)
+        {
+            problem = "Cancelled";
+            return false;
+        }
         const auto tmp = root + "/" + name + ".part.ply";
         if (validPly(tmp, mesh) && QFile::rename(tmp, root + "/" + name + ".ply"))
             return true;
@@ -192,8 +197,15 @@ QString arc::Trial::run() const
                                      root + "/sparse.part.ply", "--output_type", "PLY"}) ||
         !publish("sparse"))
         return problem;
+    auto record = [&](const QString& text)
+    {
+        QFile summaryFile(root + "/summary.txt");
+        if (summaryFile.open(QIODevice::WriteOnly))
+            summaryFile.write(text.toUtf8());
+        return text;
+    };
     if (!dense)
-        return summary;
+        return record(summary);
     const auto work = root + "/dense";
     if (!execute("image_undistorter",
                  {"--image_path", images, "--input_path", model, "--output_path", work,
@@ -211,5 +223,5 @@ QString arc::Trial::run() const
                   "--PoissonMeshing.num_threads", "6"}) ||
         !publish("mesh", true))
         return summary + " · " + problem;
-    return summary + " · Mesh ready";
+    return record(summary + " · Mesh ready");
 }
