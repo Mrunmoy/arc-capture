@@ -1,8 +1,11 @@
 #ifndef ARC_CLOUD_VIEW_HPP
 #define ARC_CLOUD_VIEW_HPP
 
+#include <QImage>
 #include <QQuickPaintedItem>
+#include <QTimer>
 #include <QUrl>
+#include <QVector3D>
 #include <memory>
 
 struct CloudData;
@@ -34,7 +37,13 @@ class CloudView : public QQuickPaintedItem
     QUrl m_source;
     QString m_status;
     std::shared_ptr<CloudData> m_cloud;
-    quint64 m_request = 0;
+    std::shared_ptr<int> m_request;
+    QImage m_image;
+    QList<float> m_depth;
+    QList<QVector3D> m_projected;
+    QTimer m_settle;
+    bool m_interacting = false;
+    void orbitChanged();
     QPointF m_last;
     float m_yaw = 0;
     float m_pitch = 0;
