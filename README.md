@@ -42,7 +42,7 @@ Sessions default to `%LOCALAPPDATA%\Arc Capture\scans` on Windows. Set `ARC_DATA
 
 The trial commands import the specified folder into a new session and run the same reconstruction worker as the GUI. Inspect `progress.log` in the run directory on failure.
 
-[Software layout](Software/README.md) · [Desktop design](Docs/architecture.md) · [Checks](Docs/quality.md) · [iOS handoff](Docs/ios/README.md) · [Milestone](Docs/milestone.md)
+[Software layout](Software/README.md) · [Desktop design](Docs/architecture.md) · [Checks](Docs/quality.md) · [iOS handoff](Docs/ios/README.md) · [Milestone](Docs/milestone.md) · [Reconstruction results](Docs/validation.md)
 
 ## License
 
