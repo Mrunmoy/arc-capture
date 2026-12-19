@@ -11,13 +11,26 @@
 #include <QQuickWindow>
 #include <QStandardPaths>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <shobjidl.h>
+#endif
+
 #include "CameraProvider.hpp"
 
 int main(int argc, char** argv)
 {
+#ifdef Q_OS_WIN
+    SetCurrentProcessExplicitAppUserModelID(L"Mrunmoy.ArcCapture.Desktop");
+#endif
     QGuiApplication app(argc, argv);
     app.setApplicationName("Arc Capture");
-    app.setWindowIcon(QIcon(":/Software/dashboard/arc-capture.png"));
+    QIcon icon(":/Software/dashboard/arc-capture.png");
+#ifdef Q_OS_WIN
+    // Keep the dedicated small frames when Windows requests title bar and taskbar icons.
+    icon.addFile(":/Software/dashboard/arc-capture.ico");
+#endif
+    app.setWindowIcon(icon);
     QQuickStyle::setStyle("Basic");
     qmlRegisterType<CloudView>("Arc", 1, 0, "CloudView");
     auto root = qEnvironmentVariable(
@@ -64,5 +77,7 @@ int main(int argc, char** argv)
     engine.load(QUrl("qrc:/Software/dashboard/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first()))
+        window->setIcon(icon);
     return app.exec();
 }

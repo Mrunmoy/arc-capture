@@ -1,6 +1,7 @@
 #include "../../dashboard/CameraProvider.hpp"
 #include "../../dashboard/CloudView.hpp"
 #include "../../dashboard/Studio.hpp"
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -17,6 +18,17 @@ class Workflow : public QObject
         QQuickStyle::setStyle("Basic");
         qmlRegisterType<CloudView>("Arc", 1, 0, "CloudView");
     }
+#ifdef Q_OS_WIN
+    void taskbarIcon()
+    {
+        const QIcon icon(":/Software/dashboard/arc-capture.ico");
+        for (const int size : {16, 20, 24, 32, 40, 48, 64, 96, 128, 256})
+        {
+            QVERIFY(icon.availableSizes().contains(QSize(size, size)));
+            QVERIFY(!icon.pixmap(size).isNull());
+        }
+    }
+#endif
     void scanAndReopen()
     {
         QTemporaryDir temp;
