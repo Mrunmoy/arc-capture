@@ -4,7 +4,7 @@ Launch one Qt 6 application. The desktop owns the v1 scan plan and is the sole s
 
 ## Interaction
 
-Show “Looking for a camera. Open the camera app on your iPhone.” immediately. Browse for Bonjour services continuously. Support explicit pairing and a manual connection fallback. Distinguish discovery, trust, permissions and readiness. Keep a paired camera selected if another appears.
+Start on the scanner connection screen. Browse continuously using the [scanner discovery contract](scanner-discovery.md). Support explicit pairing and a manual connection fallback. Distinguish discovery, trust, permissions and readiness. Keep a paired camera selected if another appears.
 
 Display a low-latency preview. Begin with a centre guide and click-to-focus. Map through letterboxing, crop, rotation and mirroring before sending a normalised point to the phone. Wait for the camera response. Later, suggest a foreground outline using the calibrated base and an empty reference image. Let the operator correct it. Recheck focus after tilt changes during validation.
 

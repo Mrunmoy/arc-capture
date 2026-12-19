@@ -28,6 +28,20 @@ ApplicationWindow {
     readonly property bool compact: height < 800
     readonly property int pad: compact ? 14 : 20
     readonly property string phase: studio.state
+    readonly property bool discovering: phase === "Discovering"
+    readonly property var devices: studio.discovery.devices
+    readonly property int networkCount: devices.filter(d => !d.demo).length
+    property string deviceId: ""
+    readonly property var device: devices.find(d => d.id === deviceId) || null
+    function capabilityTitle(key) {
+        switch (key) {
+        case "preview": return "Preview"
+        case "focus": return "Focus"
+        case "capture": return "Photos"
+        case "mesh": return "On-device mesh"
+        default: return key
+        }
+    }
     readonly property bool live: ["Preview", "Ready"].includes(phase)
     readonly property bool scanning: ["Moving", "Uploading", "Stopping"].includes(phase)
     readonly property bool job: phase === "Importing" || phase === "Aligning"
@@ -257,11 +271,249 @@ ApplicationWindow {
                 }
             }
             Item { Layout.fillWidth: true }
-            ActionButton { text: "New simulation"; symbol: "plus"; quiet: true; enabled: !root.busy; onClicked: studio.simulate() }
-            ActionButton { text: "Import folder"; symbol: "import"; enabled: !root.busy; onClicked: picker.open() }
+            ActionButton {
+                visible: !root.discovering
+                text: root.networkCount ? "Scanners (" + root.networkCount + ")" : "Scanners"
+                symbol: "focus"
+                quiet: true
+                enabled: !root.busy
+                onClicked: studio.browse()
+            }
+            ActionButton { visible: !root.discovering; text: "Import folder"; symbol: "import"; enabled: !root.busy; onClicked: picker.open() }
         }
 
         RowLayout {
+            visible: root.discovering
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: root.pad
+            Surface {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#00000e"
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    width: parent.width - 52
+                    spacing: root.compact ? 12 : 18
+                    Item {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredWidth: root.compact ? 236 : 300
+                        Layout.preferredHeight: Layout.preferredWidth
+                        Repeater {
+                            model: [1, 0.84]
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: parent.width * modelData
+                                height: width
+                                radius: width / 2
+                                color: "transparent"
+                                border.color: modelData === 1 ? "#101f3b" : "#183258"
+                            }
+                        }
+                        Image {
+                            anchors.centerIn: parent
+                            width: parent.width * 0.58
+                            height: width
+                            source: "arc-capture.png"
+                            fillMode: Image.PreserveAspectFit
+                            sourceSize: Qt.size(width, height)
+                        }
+                        Repeater {
+                            model: [0,1,2]
+                            Rectangle {
+                                visible: !root.device
+                                width: 8
+                                height: 8
+                                radius: 4
+                                color: root.accent
+                                x: parent.width * [0.5, 0.09, 0.91][index] - 4
+                                y: parent.height * [0, 0.5, 0.5][index] - 4
+                                SequentialAnimation on opacity {
+                                    running: root.discovering && !root.device
+                                    loops: Animation.Infinite
+                                    PauseAnimation { duration: index * 240 }
+                                    NumberAnimation { to: 0.25; duration: 800 }
+                                    NumberAnimation { to: 1; duration: 800 }
+                                    PauseAnimation { duration: (2-index) * 240 }
+                                }
+                            }
+                        }
+                    }
+                    LabelText {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: root.device ? root.device.name : root.devices.length ? "Choose a scanner" : "Looking for scanners"
+                        font.pixelSize: root.compact ? 26 : 31
+                        font.weight: Font.DemiBold
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 15
+                        text: root.device ? (root.device.demo ? "Simulated camera  ·  " : "Advertised camera  ·  ") + (root.device.camera || "Unknown") :
+                            root.devices.length ? "Select a device to see its camera and capabilities." :
+                            "Open Arc Capture on your phone.\nKeep both devices on the same local network."
+                    }
+                }
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 28
+                    spacing: 12
+                    Repeater {
+                        model: ["01   Connect", "02   Focus", "03   Scan", "04   Review"]
+                        Row {
+                            spacing: 12
+                            LabelText { text: modelData; color: index === 0 ? root.accent : root.muted; font.pixelSize: 13 }
+                            Rectangle { visible: index < 3; width: 16; height: 1; color: root.line; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                    }
+                }
+            }
+            Surface {
+                Layout.preferredWidth: Math.min(438, root.width * 0.39)
+                Layout.fillHeight: true
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: root.compact ? 22 : 30
+                    spacing: root.compact ? 13 : 18
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Kicker { text: "DEVICE CONNECTION" }
+                        Item { Layout.fillWidth: true }
+                        Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 4; color: studio.discovery.issue ? "#f5bb77" : root.accent }
+                        Hint { text: studio.discovery.issue ? "Offline" : root.networkCount ? root.networkCount + " found" : "Searching LAN"; color: root.accent }
+                    }
+                    LabelText { text: "Scanner"; font.pixelSize: 26; font.weight: Font.DemiBold }
+                    ComboBox {
+                        id: scanners
+                        objectName: "scannerPicker"
+                        Accessible.name: "Available scanners"
+                        Layout.fillWidth: true
+                        implicitHeight: 48
+                        model: root.devices
+                        textRole: "name"
+                        valueRole: "id"
+                        enabled: count > 0
+                        Binding on currentIndex {
+                            value: root.devices.findIndex(d => d.id === root.deviceId)
+                            delayed: true
+                        }
+                        onActivated: index => root.deviceId = valueAt(index)
+                        palette.window: root.panel
+                        palette.base: root.panel
+                        palette.button: root.panel
+                        palette.text: root.textColor
+                        palette.buttonText: root.textColor
+                        background: Rectangle {
+                            radius: 8
+                            color: "#0a1426"
+                            border.color: scanners.activeFocus || scanners.hovered ? root.accent : "#405778"
+                        }
+                        contentItem: LabelText {
+                            leftPadding: 14
+                            rightPadding: 36
+                            text: root.device ? root.device.name + (root.device.demo ? "  ·  Simulator" : "") :
+                                scanners.count ? "Select a scanner" : "No scanners found yet"
+                            color: scanners.enabled ? root.textColor : root.muted
+                        }
+                        indicator: Glyph {
+                            x: scanners.width - 30
+                            y: (scanners.height-height)/2
+                            symbol: "chevron"
+                            ink: root.muted
+                        }
+                        delegate: ItemDelegate {
+                            width: scanners.width
+                            height: 54
+                            highlighted: scanners.highlightedIndex === index
+                            background: Rectangle { color: parent.highlighted ? root.raised : root.panel }
+                            contentItem: Column {
+                                spacing: 3
+                                LabelText { width: parent.width; text: modelData.name + (modelData.demo ? "  ·  Simulator" : "") }
+                                Hint { width: parent.width; text: modelData.camera || "Camera unknown" }
+                            }
+                        }
+                    }
+                    Hint {
+                        visible: !root.device || !!studio.discovery.issue
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 14
+                        text: studio.discovery.issue || (root.deviceId ? "Scanner went offline. Waiting for it to return." :
+                            root.devices.length ? "Choose a scanner above to inspect its details." : "Scanners appear here automatically when they come online.")
+                    }
+                    ColumnLayout {
+                        visible: !!root.device
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Repeater {
+                            model: root.device ? [
+                                ["Camera", root.device.camera || "Unknown"],
+                                ["Firmware", root.device.firmware || "Unknown"],
+                                ["Source", root.device.demo ? "Simulator" : "Local network"]
+                            ] : []
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Hint { text: modelData[0]; Layout.preferredWidth: 78; font.pixelSize: 13 }
+                                LabelText { Layout.fillWidth: true; text: modelData[1]; horizontalAlignment: Text.AlignRight }
+                            }
+                        }
+                        Hint {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            text: root.device && root.device.capabilities.length ? root.device.capabilities.map(c => root.capabilityTitle(c)).join("  ·  ") : "No capabilities reported"
+                            color: root.accent
+                            font.pixelSize: 13
+                        }
+                        Hint {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: root.device && root.device.demo ? "Sample device profile. Capture uses a virtual camera. Mesh processing runs on this computer." :
+                                "Discovered only. Pairing and live controls are not available yet."
+                        }
+                        ActionButton {
+                            objectName: "openPreview"
+                            visible: !!root.device && root.device.demo
+                            Layout.fillWidth: true
+                            primary: true
+                            implicitHeight: 44
+                            symbol: "play"
+                            text: "Open preview"
+                            onClicked: if (root.device && root.device.demo) studio.simulate()
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.line }
+                    Kicker { text: "WITHOUT A SCANNER" }
+                    ActionButton {
+                        objectName: "trySimulator"
+                        Layout.fillWidth: true
+                        primary: !root.devices.length
+                        implicitHeight: 43
+                        symbol: "cube"
+                        text: studio.discovery.demos ? "Hide simulators" : "Try the simulator"
+                        onClicked: {
+                            const showing = studio.discovery.demos
+                            if (showing && root.device && root.device.demo) root.deviceId = ""
+                            studio.discovery.setDemos(!showing)
+                            if (!showing) root.deviceId = root.devices.find(d => d.demo).id
+                        }
+                    }
+                    ActionButton {
+                        Layout.fillWidth: true
+                        implicitHeight: 42
+                        text: "Import photo folder"
+                        symbol: "import"
+                        onClicked: picker.open()
+                    }
+                }
+            }
+        }
+        RowLayout {
+            visible: !root.discovering
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: root.compact ? 10 : 16
@@ -383,7 +635,7 @@ ApplicationWindow {
                         Hint {
                             Layout.fillWidth: true
                             text: root.modelView && viewport.item ? viewport.item.status :
-                                root.live ? (root.phase === "Ready" ? "Focus set. Click again to adjust." : studio.replayCount ? "Replaying saved originals" : "Simulated camera · 960 × 600") :
+                                root.live ? (root.phase === "Ready" ? "Focus set. Click again to adjust." : studio.replayCount ? "Replaying saved originals" : (root.device && root.device.demo ? root.device.camera + "  ·  " : "") + "Simulator  ·  960 × 600") :
                                 root.showingFrame ? decodeURIComponent(root.picture.toString().split("/").pop()) :
                                 root.scanning ? "Simulated camera feed" : root.reviewing ? "No saved photos" : "Waiting for a photo"
                         }
@@ -429,7 +681,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: root.phase === "Importing" ? "Importing photos" :
                                 root.phase === "Aligning" ? "Reconstruction" :
-                                root.modelView ? "3D review" : root.reviewing ? "Photo review" : studio.replayCount ? "Photo replay" : "Camera simulator"
+                                root.modelView ? "3D review" : root.reviewing ? "Photo review" : studio.replayCount ? "Photo replay" : root.device && root.device.demo ? root.device.name + "  ·  Simulator" : "Camera simulator"
                             font.weight: Font.DemiBold
                             font.pixelSize: root.compact ? 21 : 24
                         }
@@ -442,7 +694,7 @@ ApplicationWindow {
                                 "Moving": "Moving to the next simulated viewpoint…",
                                 "Uploading": "Saving a simulated frame…",
                                 "Stopping": "Finishing the current frame…",
-                                "Stopped": studio.saved ? "Scan stopped. All saved photos are available for review." : "No photos were saved. Start a new simulation to try again.",
+                                "Stopped": studio.saved ? "Scan stopped. All saved photos are available for review." : "No photos were saved. Choose a scanner to try again.",
                                 "Complete": "Capture complete. Select a photo below to inspect it.",
                                 "Reviewing": studio.saved ? "Select a photo below to inspect it." : "This session has no saved photos."
                             })[root.phase] || ""
@@ -526,17 +778,47 @@ ApplicationWindow {
                         }
                         ActionButton {
                             visible: root.reviewing && !root.canBuild
-                            text: "Start new simulation"
+                            text: "Choose scanner"
                             primary: true
                             Layout.fillWidth: true
-                            onClicked: studio.simulate()
+                            onClicked: studio.browse()
                         }
                         Item { Layout.fillHeight: true }
                         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.line }
-                        Kicker { text: "RECONSTRUCTION" }
+                        ColumnLayout {
+                            visible: !root.reviewing && !root.job
+                            Layout.fillWidth: true
+                            spacing: root.compact ? 7 : 12
+                            Kicker { text: "SCAN GUIDE" }
+                            Repeater {
+                                model: ["Connect scanner", "Focus on the object", "Capture photos", "Review and build"]
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    readonly property int currentStep: root.scanning || root.phase === "Ready" ? 2 : root.phase === "Searching" ? 0 : 1
+                                    Rectangle {
+                                        implicitWidth: 22; implicitHeight: 22; radius: 11
+                                        color: index === parent.currentStep ? root.primaryBlue : root.raised
+                                        LabelText {
+                                            anchors.centerIn: parent
+                                            text: index < parent.parent.currentStep ? "✓" : index + 1
+                                            color: index < parent.parent.currentStep ? root.accent : root.textColor
+                                            font.pixelSize: 12
+                                        }
+                                    }
+                                    LabelText {
+                                        Layout.fillWidth: true
+                                        text: modelData
+                                        color: index === parent.currentStep ? root.textColor : root.muted
+                                        font.pixelSize: 13
+                                    }
+                                }
+                            }
+                        }
+                        Kicker { visible: root.reviewing || root.job; text: "RECONSTRUCTION" }
                         Hint {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
+                            visible: root.reviewing || root.job
                             text: !studio.alignmentAvailable && !studio.denseAvailable ? "Install COLMAP to enable reconstruction." :
                                 root.job ? "You can keep browsing photos while this job runs." :
                                 !root.canBuild ? "Use at least 3 overlapping photos for alignment." :
@@ -547,6 +829,7 @@ ApplicationWindow {
                         ActionButton {
                             Layout.fillWidth: true
                             symbol: "focus"
+                            visible: root.reviewing || root.job
                             text: "Align photos"
                             primary: enabled && !root.hasCloud
                             enabled: root.canBuild && studio.alignmentAvailable
@@ -555,6 +838,7 @@ ApplicationWindow {
                         ActionButton {
                             Layout.fillWidth: true
                             symbol: "cube"
+                            visible: root.reviewing || root.job
                             text: "Build mesh"
                             primary: enabled && root.hasCloud
                             enabled: root.canBuild && studio.denseAvailable
@@ -575,6 +859,7 @@ ApplicationWindow {
         }
 
         Surface {
+            visible: !root.discovering
             Layout.fillWidth: true
             Layout.preferredHeight: root.compact ? 123 : 163
             ColumnLayout {

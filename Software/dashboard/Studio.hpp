@@ -1,4 +1,5 @@
 #pragma once
+#include "../server/api/Discovery.hpp"
 #include "../server/capture/scan.hpp"
 #include "../server/reconstruction/trial.hpp"
 #include <QAbstractListModel>
@@ -41,6 +42,7 @@ class Gallery final : public QAbstractListModel
 class Studio : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(arc::Discovery* discovery READ discovery CONSTANT)
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(QString message MEMBER message NOTIFY changed)
     Q_PROPERTY(int replayCount READ replayCount NOTIFY changed)
@@ -91,6 +93,11 @@ class Studio : public QObject
     QStringList sessions() const;
     QUrl directory() const;
     bool denseAvailable() const;
+    arc::Discovery* discovery()
+    {
+        return &directoryModel;
+    }
+    Q_INVOKABLE void browse();
     Q_INVOKABLE void simulate();
     Q_INVOKABLE void replay();
     int replayCount() const
@@ -119,6 +126,7 @@ class Studio : public QObject
     void sessionsChanged();
 
   private:
+    arc::Discovery directoryModel;
     Runner runTrial;
     QString root, session, mode, message;
     Gallery frames;
@@ -133,6 +141,7 @@ class Studio : public QObject
     QFutureWatcher<QString> task;
     std::atomic_bool cancelled = false;
     bool busy() const;
+    void resetSource(bool discovering);
     void step();
     bool create(const QString& kind);
     void refresh();

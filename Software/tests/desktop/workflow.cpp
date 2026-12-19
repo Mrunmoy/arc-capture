@@ -1,6 +1,7 @@
 #include "../../dashboard/CameraProvider.hpp"
 #include "../../dashboard/CloudView.hpp"
 #include "../../dashboard/Studio.hpp"
+#include "announcement.hpp"
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -53,6 +54,48 @@ class Workflow : public QObject
             QTest::mouseClick(window, Qt::LeftButton, {},
                               item->mapToScene(item->boundingRect().center()).toPoint());
         };
+        QCOMPARE(studio.state(), "Discovering");
+        auto* demo = window->findChild<QQuickItem*>("trySimulator");
+        auto* open = window->findChild<QQuickItem*>("openPreview");
+        auto* picker = window->findChild<QQuickItem*>("scannerPicker");
+        QVERIFY(demo && open && picker);
+        QTest::qWait(180);
+        QVERIFY(window->grabWindow().save("discovery.png"));
+        QVERIFY(!picker->isEnabled());
+        // A network scanner can be inspected, but cannot start a simulated scan.
+        auto* discovery = studio.discovery();
+        discovery->receive(fixture::announce("Desk"), 0);
+        QTRY_COMPARE(picker->property("count").toInt(), 1);
+        window->setProperty("deviceId", "net:Desk");
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+        QVERIFY(!open->isVisible());
+        discovery->receive(fixture::announce("Barn"), 20);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+        QCOMPARE(window->property("deviceId").toString(), "net:Desk");
+        discovery->receive(fixture::announce("Desk", 0), 30);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), -1);
+        QVERIFY(!open->isVisible());
+        discovery->receive(fixture::announce("Desk"), 40);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+        discovery->expire(11000);
+        click(demo);
+        QTRY_COMPARE(picker->property("count").toInt(), 3);
+        QTRY_VERIFY(open->isVisible());
+        QTest::qWait(160);
+        QVERIFY(window->grabWindow().save("devices.png"));
+        window->resize(1000, 680);
+        QTest::qWait(140);
+        click(picker);
+        QTest::qWait(220);
+        QVERIFY(window->grabWindow().save("picker.png"));
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(window->property("deviceId").toString(), "demo:Workbench");
+        QTest::qWait(140);
+        QVERIFY(window->grabWindow().save("workbench.png"));
+        window->resize(1320, 840);
+        QTest::qWait(120);
+        click(open);
         QTRY_COMPARE(studio.state(), "Preview");
         QTRY_COMPARE(preview->property("status").toInt(), 1);
         QVERIFY(!button->isEnabled());
@@ -247,6 +290,7 @@ class Workflow : public QObject
     {
         QTemporaryDir temp;
         Studio studio(temp.path());
+        studio.simulate();
         QTRY_COMPARE(studio.state(), "Preview");
         studio.focus(.5, .5);
         studio.start(2);

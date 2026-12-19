@@ -71,6 +71,7 @@ int main(int argc, char** argv)
             return 1;
         return app.exec();
     }
+    studio.discovery()->start();
     QQmlApplicationEngine engine;
     engine.addImageProvider("camera", new CameraProvider);
     engine.rootContext()->setContextProperty("studio", &studio);

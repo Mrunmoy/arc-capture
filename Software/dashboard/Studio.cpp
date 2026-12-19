@@ -130,7 +130,7 @@ Studio::Studio(QString dataRoot, Runner runner)
                 }
                 emit changed();
             });
-    simulate();
+    mode = "Discovering";
 }
 Studio::~Studio()
 {
@@ -175,7 +175,7 @@ QUrl Studio::directory() const
 }
 QUrl Studio::preview() const
 {
-    if (state() == "Searching" || (state() == "Stopped" && saved() == 0))
+    if (mode == "Discovering" || state() == "Searching" || (state() == "Stopped" && saved() == 0))
         return {};
     if (mode == "Reviewing" || mode == "Aligning" || mode == "Importing")
         return frames.items.isEmpty() ? QUrl() : frames.items.last();
@@ -190,16 +190,27 @@ void Studio::simulate()
 {
     if (busy())
         return;
+    resetSource(false);
+}
+void Studio::browse()
+{
+    if (!busy())
+        resetSource(true);
+}
+void Studio::resetSource(bool discovering)
+{
+    tick.stop();
     scan = {};
     playback.clear();
-    mode.clear();
+    mode = discovering ? "Discovering" : "";
+    if (!discovering)
+        tick.start(650);
     message.clear();
     session.clear();
     cloud.clear();
     mesh.clear();
     objectMesh.clear();
     frames.clear();
-    tick.start(650);
     emit changed();
 }
 void Studio::replay()
