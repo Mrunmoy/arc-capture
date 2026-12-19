@@ -161,6 +161,19 @@ class Workflow : public QObject
         QVERIFY(file.resize(file.size() - 6));
         view.setSource(QUrl::fromLocalFile(path));
         QTRY_VERIFY(view.status().contains("Cannot read"));
+        view.setSource({});
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("ply\nformat binary_little_endian 1.0\nelement vertex 3\nproperty float "
+                   "x\nproperty float y\nproperty float z\nelement face 1\nproperty list int int "
+                   "vertex_indices\nend_header\n");
+        QDataStream stream(&file);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        stream << 0.f << 0.f << 0.f << 1.f << 0.f << 0.f << 0.f << 1.f << 0.f << qint32(3)
+               << qint32(0) << qint32(1) << qint32(2);
+        file.close();
+        view.setSource(QUrl::fromLocalFile(path));
+        QTRY_VERIFY(view.status().contains("1 faces"));
     }
     void inspectReconstruction()
     {
@@ -210,6 +223,7 @@ class Workflow : public QObject
         if (!studio.property("objectMesh").toUrl().isEmpty())
         {
             window->setProperty("meshView", true);
+            window->setProperty("modelView", true);
             window->setProperty("objectView", true);
             QVERIFY(capture("object.png", true));
         }

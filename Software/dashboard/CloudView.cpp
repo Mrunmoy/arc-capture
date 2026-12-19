@@ -107,6 +107,7 @@ bool readPoints(QFile& file, CloudData& data, qint64& count, const std::weak_ptr
     auto& points = data.points;
     qint64 faces = 0;
     bool faceList = false;
+    int countBytes = 1;
     bool inVertex = true;
     header = false;
     while (!file.atEnd() && file.pos() < 65536)
@@ -133,11 +134,13 @@ bool readPoints(QFile& file, CloudData& data, qint64& count, const std::weak_ptr
         {
             if (faceList || line.size() != 5 || line[1] != "list" ||
                 !(line[2] == "uchar" || line[2] == "char" || line[2] == "uint8" ||
-                  line[2] == "int8") ||
+                  line[2] == "int8" || line[2] == "int" || line[2] == "int32" ||
+                  line[2] == "uint" || line[2] == "uint32") ||
                 !(line[3] == "int" || line[3] == "int32" || line[3] == "uint" ||
                   line[3] == "uint32") ||
                 !(line[4] == "vertex_indices" || line[4] == "vertex_index"))
                 return false;
+            countBytes = bytes(line[2]);
             faceList = true;
             continue;
         }
@@ -159,7 +162,7 @@ bool readPoints(QFile& file, CloudData& data, qint64& count, const std::weak_ptr
         return false;
     normalizedRgb &= (seen & 56) == 56;
     const qint64 start = file.pos();
-    if (!ascii && file.size() - start < count * stride + faces * 13)
+    if (!ascii && file.size() - start < count * stride + faces * (12 + countBytes))
         return false;
     // Sample at a fixed stride to bound CPU and memory during orbit.
     const qint64 step = faces ? 1 : (count + 149999) / 150000;
@@ -242,11 +245,13 @@ bool readPoints(QFile& file, CloudData& data, qint64& count, const std::weak_ptr
         }
         else
         {
-            char row[13];
-            if (file.read(row, 13) != 13 || row[0] != 3)
+            char row[16];
+            const int length = 12 + countBytes;
+            if (file.read(row, length) != length ||
+                (countBytes == 4 ? qFromLittleEndian<quint32>(row) != 3 : row[0] != 3))
                 return false;
             for (int j = 0; j < 3; ++j)
-                tri.indices[j] = qFromLittleEndian<quint32>(row + 1 + j * 4);
+                tri.indices[j] = qFromLittleEndian<quint32>(row + countBytes + j * 4);
         }
         for (auto index : tri.indices)
             if (index >= count)

@@ -285,7 +285,7 @@ ApplicationWindow {
                             symbol: "cube"
                             quiet: !root.modelView || root.meshView
                             enabled: root.hasCloud
-                            tone: root.modelView ? root.mint : root.muted
+                            tone: root.modelView && !root.meshView ? root.mint : root.muted
                             implicitHeight: 32
                             onClicked: { root.objectView = false; root.meshView = false; root.modelView = true }
                         }
@@ -293,6 +293,7 @@ ApplicationWindow {
                             text: "Mesh"
                             visible: root.hasMesh
                             quiet: root.objectView || !root.meshView || !root.modelView
+                            tone: quiet ? root.muted : root.mint
                             implicitHeight: 32
                             onClicked: { root.objectView = false; root.meshView = true; root.modelView = true }
                         }
@@ -300,6 +301,7 @@ ApplicationWindow {
                             text: "Object"
                             visible: root.hasObject
                             quiet: !root.objectView || !root.modelView
+                            tone: quiet ? root.muted : root.mint
                             implicitHeight: 32
                             onClicked: { root.objectView = true; root.meshView = true; root.modelView = true }
                         }

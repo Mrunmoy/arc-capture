@@ -29,6 +29,7 @@ bool validPly(const QString& path, bool mesh)
     if (!file.open(QIODevice::ReadOnly) || file.readLine(32).trimmed() != "ply")
         return false;
     qint64 vertices = 0, faces = 0, stride = 0;
+    int faceStride = 13;
     bool vertexBlock = false, binary = false;
     while (file.pos() < 65536 && !file.atEnd())
     {
@@ -55,6 +56,8 @@ bool validPly(const QString& path, bool mesh)
             else
                 return false;
         }
+        if (line.startsWith("property list int int "))
+            faceStride = 16;
         if (line == "end_header")
         {
             if (!binary || vertices < 1 || stride < 12 || faces < 0 || (mesh && !faces))
@@ -62,7 +65,7 @@ bool validPly(const QString& path, bool mesh)
             const auto remaining = file.size() - file.pos();
             if (vertices > remaining / stride)
                 return false;
-            return faces <= (remaining - vertices * stride) / 13;
+            return faces <= (remaining - vertices * stride) / faceStride;
         }
     }
     return false;
