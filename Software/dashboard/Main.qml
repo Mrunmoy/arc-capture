@@ -1,4 +1,574 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import QtQuick.Dialogs
-ApplicationWindow { visible: true; width: 1200; height: 780; title: "Arc Capture" }
+import Arc 1.0
+
+ApplicationWindow {
+    id: root
+    width: 1320
+    height: 840
+    minimumWidth: 1000
+    minimumHeight: 680
+    visible: true
+    title: "Arc Capture"
+    color: "#111416"
+    font.family: Qt.platform.os === "windows" ? "Segoe UI" : "Sans Serif"
+    font.pixelSize: 14
+
+    readonly property color mint: "#85ebc4"
+    readonly property color textColor: "#eff4f3"
+    readonly property color muted: "#a0aaae"
+    readonly property color panel: "#1a1e21"
+    readonly property color line: "#30363a"
+    readonly property bool compact: height < 760
+    readonly property int pad: compact ? 14 : 20
+    readonly property string phase: studio.state
+    readonly property bool live: ["Preview", "Ready"].includes(phase)
+    readonly property bool scanning: ["Moving", "Uploading", "Stopping"].includes(phase)
+    readonly property bool job: phase === "Importing" || phase === "Aligning"
+    readonly property bool busy: scanning || job
+    readonly property bool reviewing: ["Reviewing", "Complete", "Stopped"].includes(phase)
+    readonly property bool hasCloud: studio.cloud.toString().length > 0
+    readonly property bool canBuild: reviewing && studio.saved >= 3
+    property bool modelView: false
+    property int selected: -1
+    property real fx: 0.5
+    property real fy: 0.5
+    property int planned: 12
+    property string activeSession: studio.session
+    readonly property int current: selected >= 0 && selected < studio.saved ? selected : studio.saved - 1
+    readonly property bool showingFrame: current >= 0 && (selected >= 0 || reviewing || job)
+    readonly property url picture: showingFrame ? studio.frames[current] : studio.preview
+
+    onActiveSessionChanged: {
+        selected = -1
+        modelView = false
+        if (strip) strip.positionViewAtBeginning()
+    }
+    onHasCloudChanged: if (!hasCloud) modelView = false
+    onPhaseChanged: {
+        if (phase === "Preview" || phase === "Searching") {
+            modelView = false
+            selected = -1
+        }
+        if (phase === "Aligning") modelView = false
+    }
+
+    component LabelText: Text {
+        color: root.textColor
+        font.family: root.font.family
+        font.pixelSize: 14
+        verticalAlignment: Text.AlignVCenter
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+    }
+    component Hint: LabelText {
+        color: root.muted
+        font.pixelSize: 12
+    }
+    component Kicker: Hint {
+        font.pixelSize: 11
+        font.weight: Font.DemiBold
+        font.letterSpacing: 1.4
+    }
+    component Surface: Rectangle {
+        color: root.panel
+        radius: 13
+        border.color: root.line
+    }
+    component Glyph: Canvas {
+        property string symbol
+        property color ink: root.textColor
+        implicitWidth: 20
+        implicitHeight: 20
+        onInkChanged: requestPaint()
+        onSymbolChanged: requestPaint()
+        onPaint: {
+            const c = getContext("2d")
+            c.reset()
+            c.scale(width / 24, height / 24)
+            c.strokeStyle = ink
+            c.fillStyle = ink
+            c.lineWidth = 1.8
+            c.lineCap = "round"
+            c.lineJoin = "round"
+            function stroke(p) {
+                c.beginPath()
+                c.moveTo(p[0],p[1])
+                for (let i=2;i<p.length;i+=2) c.lineTo(p[i],p[i+1])
+                c.stroke()
+            }
+            if (symbol === "arc") {
+                c.lineWidth = 2.5
+                c.beginPath()
+                c.arc(12,12,9,0.55,5.55)
+                c.stroke()
+                stroke([7.5,15,12,6.8,16.5,15])
+                c.beginPath()
+                c.arc(21,12,1.6,0,Math.PI*2)
+                c.fill()
+            } else if (symbol === "folder") {
+                stroke([2,19,2,5,9,5,12,8,22,8,22,19,2,19,2,10,22,10])
+            } else if (symbol === "import") {
+                stroke([3,15,3,20,21,20,21,15])
+                stroke([12,3,12,15])
+                stroke([7,10,12,15,17,10])
+            } else if (symbol === "plus") {
+                stroke([12,5,12,19])
+                stroke([5,12,19,12])
+            } else if (symbol === "minus") {
+                stroke([5,12,19,12])
+            } else if (symbol === "chevron") {
+                stroke([6,10,12,16,18,10])
+            } else if (symbol === "cube") {
+                stroke([12,2,21,7,21,17,12,22,3,17,3,7,12,2])
+                stroke([3,7,12,12,21,7])
+                stroke([12,12,12,22])
+            } else if (symbol === "play") {
+                stroke([6,4,19,12,6,20,6,4])
+                c.fill()
+            } else if (symbol === "stop") {
+                c.fillRect(5,5,14,14)
+            } else if (symbol === "focus") {
+                stroke([3,8,3,3,8,3])
+                stroke([16,3,21,3,21,8])
+                stroke([21,16,21,21,16,21])
+                stroke([8,21,3,21,3,16])
+                c.beginPath()
+                c.arc(12,12,4,0,2*Math.PI)
+                c.stroke()
+            }
+        }
+    }
+    component ActionButton: Button {
+        id: button
+        property string symbol: ""
+        property bool primary: false
+        property bool danger: false
+        property bool quiet: false
+        property color tone: primary ? "#10261e" : danger ? "#28100d" : root.textColor
+        hoverEnabled: true
+        implicitHeight: 37
+        implicitWidth: labelRow.implicitWidth + (text.length > 0 ? 28 : 14)
+        opacity: enabled ? 1 : 0.42
+        background: Rectangle {
+            radius: 8
+            color: {
+                const base = button.danger ? "#ff9487" : button.primary ? root.mint :
+                    button.quiet && !button.hovered ? "transparent" : "#292f33"
+                return button.down ? Qt.darker(base,1.17) : button.hovered ? Qt.lighter(base,1.13) : base
+            }
+            border.width: button.visualFocus || !(button.quiet || button.primary || button.danger) ? 1 : 0
+            border.color: button.visualFocus ? "#ffffff" : "#3a4247"
+        }
+        contentItem: Item {
+            Row {
+                id: labelRow
+                anchors.centerIn: parent
+                spacing: 7
+                Glyph {
+                    width: 18
+                    height: 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: button.symbol.length > 0
+                    symbol: button.symbol
+                    ink: button.tone
+                }
+                LabelText {
+                    visible: button.text.length > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: button.text
+                    font.weight: Font.DemiBold
+                    font.pixelSize: 13
+                    color: button.tone
+                }
+            }
+        }
+    }
+
+    FolderDialog {
+        id: picker
+        title: "Select a folder of photographs"
+        onAccepted: studio.importFolder(selectedFolder)
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.busy
+        onActivated: root.scanning ? studio.stop() : studio.cancelJob()
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: root.pad
+        spacing: root.compact ? 10 : 16
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Glyph { symbol: "arc"; Layout.preferredWidth: 35; Layout.preferredHeight: 35; ink: root.mint }
+            LabelText { text: "Arc Capture"; font.pixelSize: 21; font.weight: Font.DemiBold }
+            Rectangle { Layout.leftMargin: 10; Layout.rightMargin: 10; implicitHeight: 25; implicitWidth: 1; color: root.line }
+            ComboBox {
+                id: browser
+                Layout.preferredWidth: Math.min(330,root.width * 0.28)
+                implicitHeight: 38
+                enabled: !root.busy && count > 0
+                model: studio.sessions
+                currentIndex: studio.sessions.indexOf(studio.session)
+                displayText: studio.session || (count > 0 ? "Open saved session" : "No saved sessions")
+                Accessible.name: "Saved sessions"
+                onActivated: index => studio.openSession(textAt(index))
+                palette.window: root.panel
+                palette.base: root.panel
+                palette.text: root.textColor
+                palette.buttonText: root.textColor
+                palette.highlight: "#27443e"
+                palette.highlightedText: root.mint
+                background: Rectangle {
+                    radius: 7
+                    color: browser.hovered ? "#292f33" : root.panel
+                    border.color: browser.visualFocus ? root.mint : root.line
+                }
+                indicator: Glyph {
+                    x: browser.width - 28
+                    y: (browser.height-height)/2
+                    symbol: "chevron"
+                    ink: root.muted
+                }
+                contentItem: LabelText {
+                    text: browser.displayText
+                    font.pixelSize: 13
+                    color: browser.enabled ? root.textColor : root.muted
+                    leftPadding: 9
+                    rightPadding: 30
+                }
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton { text: "New simulation"; symbol: "plus"; quiet: true; enabled: !root.busy; onClicked: studio.simulate() }
+            ActionButton { text: "Import folder"; symbol: "import"; enabled: !root.busy; onClicked: picker.open() }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: root.compact ? 10 : 16
+            Surface {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 8
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 5
+                        ActionButton {
+                            text: root.reviewing || root.job ? "Photos" : "Camera"
+                            quiet: root.modelView
+                            tone: root.modelView ? root.muted : root.textColor
+                            implicitHeight: 32
+                            onClicked: root.modelView = false
+                        }
+                        ActionButton {
+                            text: "3D model"
+                            symbol: "cube"
+                            quiet: !root.modelView
+                            enabled: root.hasCloud
+                            tone: root.modelView ? root.mint : root.muted
+                            implicitHeight: 32
+                            onClicked: root.modelView = true
+                        }
+                        Item { Layout.fillWidth: true }
+                        Kicker {
+                            Layout.rightMargin: 7
+                            text: root.modelView ? "3D VIEW" : root.showingFrame ? "FRAME  " + (root.current + 1) + "  /  " + studio.saved : "SIMULATOR"
+                            color: root.modelView || !root.showingFrame ? root.mint : root.muted
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillHeight: true
+                        Layout.fillWidth: true
+                        radius: 8
+                        color: "#0c0f11"
+                        clip: true
+                        Image {
+                            id: preview
+                            anchors.fill: parent
+                            visible: !root.modelView
+                            asynchronous: true
+                            retainWhileLoading: true
+                            autoTransform: true
+                            sourceSize.width: 1920
+                            source: root.picture
+                            fillMode: Image.PreserveAspectFit
+                            MouseArea {
+                                anchors.centerIn: parent
+                                width: preview.paintedWidth
+                                height: preview.paintedHeight
+                                enabled: root.live && preview.status === Image.Ready
+                                cursorShape: Qt.CrossCursor
+                                onClicked: event => {
+                                    root.fx = event.x / width
+                                    root.fy = event.y / height
+                                    studio.focus(root.fx,root.fy)
+                                }
+                                Glyph {
+                                    visible: root.phase === "Ready" || (root.scanning && !root.showingFrame)
+                                    width: 46
+                                    height: 46
+                                    x: root.fx * parent.width - width / 2
+                                    y: root.fy * parent.height - height / 2
+                                    ink: root.mint
+                                    symbol: "focus"
+                                }
+                            }
+                        }
+                        LabelText {
+                            anchors.centerIn: parent
+                            visible: !root.modelView && (preview.status === Image.Null || preview.status === Image.Error)
+                            color: root.muted
+                            text: preview.status === Image.Error ? "Preview unavailable" : root.phase === "Searching" ? "Looking for the simulated camera…" : "No photos yet"
+                        }
+                        Loader {
+                            id: viewport
+                            anchors.fill: parent
+                            active: root.modelView && root.hasCloud
+                            sourceComponent: CloudView { source: studio.cloud }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 6
+                        Layout.preferredHeight: 23
+                        Hint {
+                            Layout.fillWidth: true
+                            text: root.modelView && viewport.item ? viewport.item.status :
+                                root.live ? (root.phase === "Ready" ? "Focus set. Click again to adjust." : "Click the object to set focus.") :
+                                root.showingFrame ? decodeURIComponent(root.picture.toString().split("/").pop()) :
+                                root.scanning ? "Simulated camera feed" : "Waiting for a photo"
+                        }
+                        ActionButton {
+                            visible: root.modelView || (root.scanning && root.selected >= 0)
+                            text: root.modelView ? "Reset view" : "Return to live"
+                            implicitHeight: 24
+                            quiet: true
+                            onClicked: {
+                                if (root.modelView && viewport.item) viewport.item.reset()
+                                else root.selected = -1
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface {
+                Layout.preferredWidth: Math.min(346, root.width * 0.30)
+                Layout.fillHeight: true
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: root.pad
+                    spacing: root.compact ? 9 : 14
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Kicker { text: root.reviewing || root.job ? "SESSION" : "CAPTURE" }
+                        Item { Layout.fillWidth: true }
+                        Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.mint }
+                        LabelText { text: root.phase; color: root.mint; font.pixelSize: 13 }
+                    }
+                    LabelText {
+                        Layout.fillWidth: true
+                        text: root.reviewing || root.job ? "Photo review" : "Camera simulator"
+                        font.weight: Font.DemiBold
+                        font.pixelSize: root.compact ? 21 : 24
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: studio.message || ({
+                            "Searching": "Waiting for the simulated camera…",
+                            "Preview": "Click the object in the preview to focus, then start your scan.",
+                            "Ready": "Focus set. Choose how many views to capture in a full rotation.",
+                            "Moving": "Moving to the next simulated viewpoint…",
+                            "Uploading": "Saving a simulated frame…",
+                            "Stopping": "Finishing the current frame…",
+                            "Stopped": "Scan stopped. All saved photos are available for review.",
+                            "Complete": "Capture complete. Select a photo below to inspect it.",
+                            "Reviewing": "Select a photo below to inspect it."
+                        })[root.phase] || ""
+                        wrapMode: Text.Wrap
+                        maximumLineCount: root.compact ? 3 : 5
+                        font.pixelSize: 13
+                        ToolTip.visible: hoveredMessage.hovered && truncated
+                        ToolTip.text: text
+                        HoverHandler { id: hoveredMessage }
+                    }
+                    RowLayout {
+                        visible: !root.reviewing && !root.job && !root.scanning
+                        Layout.fillWidth: true
+                        LabelText { text: "Frames"; Layout.fillWidth: true }
+                        ActionButton { symbol: "minus"; Accessible.name: "Decrease frame count"; enabled: root.planned > 6; onClicked: root.planned -= 6 }
+                        LabelText { text: root.planned; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 38; font.weight: Font.DemiBold }
+                        ActionButton { symbol: "plus"; Accessible.name: "Increase frame count"; enabled: root.planned < 120; onClicked: root.planned += 6 }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: root.scanning || root.reviewing || root.job
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            LabelText { text: "Saved photos"; Layout.fillWidth: true }
+                            LabelText { text: studio.saved + (studio.total > studio.saved ? " / " + studio.total : ""); font.weight: Font.DemiBold }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 6
+                            radius: 3
+                            color: "#343c3f"
+                            Rectangle {
+                                height: parent.height
+                                radius: 3
+                                width: parent.width * Math.min(1,studio.saved / Math.max(1,studio.total))
+                                color: root.mint
+                                Behavior on width { NumberAnimation { duration: 140 } }
+                            }
+                        }
+                    }
+                    ActionButton {
+                        visible: !root.reviewing
+                        Layout.fillWidth: true
+                        implicitHeight: root.compact ? 39 : 46
+                        danger: root.busy
+                        primary: !danger
+                        enabled: root.phase === "Ready" || (root.busy && root.phase !== "Stopping")
+                        symbol: danger ? "stop" : "play"
+                        text: root.job ? "Cancel job" : root.phase === "Stopping" ? "Stopping…" : root.scanning ? "Stop scan" : "Start scan"
+                        onClicked: {
+                            if (root.scanning) studio.stop()
+                            else if (root.job) studio.cancelJob()
+                            else studio.start(root.planned)
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.line }
+                    Kicker { text: "RECONSTRUCTION" }
+                    Hint {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: !root.canBuild ? "Use at least 3 overlapping photos for alignment." :
+                            studio.denseAvailable ? "Align photos for a point cloud or build a surface mesh." :
+                            "Sparse alignment available. Dense processing is unavailable."
+                    }
+                    ActionButton {
+                        Layout.fillWidth: true
+                        symbol: "focus"
+                        text: "Align photos"
+                        primary: enabled && !root.hasCloud
+                        enabled: root.canBuild
+                        onClicked: studio.align(false)
+                    }
+                    ActionButton {
+                        Layout.fillWidth: true
+                        symbol: "cube"
+                        text: "Build mesh"
+                        primary: enabled && root.hasCloud
+                        enabled: root.canBuild && studio.denseAvailable
+                        onClicked: studio.align(true)
+                    }
+                }
+            }
+        }
+
+        Surface {
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.compact ? 123 : 163
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: root.compact ? 10 : 14
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    LabelText { text: "Photos"; font.weight: Font.DemiBold; font.pixelSize: 16 }
+                    Hint { text: studio.saved; Layout.leftMargin: 4 }
+                    Item { Layout.fillWidth: true }
+                    Hint { text: "Scroll to browse"; visible: strip.contentWidth > strip.width }
+                    ActionButton {
+                        text: "Open folder"
+                        symbol: "folder"
+                        quiet: true
+                        enabled: studio.session.length > 0 && studio.directory.toString().length > 0
+                        implicitHeight: 27
+                        onClicked: Qt.openUrlExternally(studio.directory)
+                    }
+                }
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Row {
+                        anchors.fill: parent
+                        spacing: 9
+                        visible: studio.saved === 0
+                        clip: true
+                        Repeater {
+                            model: Math.max(1, Math.ceil(parent.width / (parent.height * 1.48 + 9)))
+                            Rectangle {
+                                height: parent.height
+                                width: height * 1.48
+                                color: "#15191b"
+                                border.color: "#2b3134"
+                                radius: 7
+                                Hint { anchors.centerIn: parent; text: (index+1).toString().padStart(2,"0"); color: "#5b6569" }
+                            }
+                        }
+                    }
+                    ListView {
+                        id: strip
+                        anchors.fill: parent
+                        clip: true
+                        orientation: ListView.Horizontal
+                        spacing: 9
+                        model: studio.frames
+                        currentIndex: root.current
+                        highlightRangeMode: ListView.NoHighlightRange
+                        onCountChanged: if (root.scanning && root.selected < 0) Qt.callLater(() => strip.positionViewAtEnd())
+                        ScrollBar.horizontal: ScrollBar {}
+                        delegate: Item {
+                            required property int index
+                            required property url modelData
+                            height: strip.height - 5
+                            width: height * 1.48
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                fillMode: Image.PreserveAspectFit
+                                source: modelData
+                                asynchronous: true
+                                sourceSize.width: 240
+                                autoTransform: true
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: "transparent"
+                                border.width: root.current === index ? 2 : 1
+                                border.color: root.current === index ? root.mint : thumb.containsMouse ? root.muted : root.line
+                            }
+                            Rectangle {
+                                x: 6; y: parent.height-height-6
+                                width: 32; height: 18; radius: 4
+                                color: "#b0000000"
+                                Hint { text: (index+1).toString().padStart(2,"0"); anchors.centerIn: parent; color: "white"; font.pixelSize: 11 }
+                            }
+                            MouseArea {
+                                id: thumb
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { root.selected = index; root.modelView = false }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,279 @@
+#include "Studio.hpp"
+#include "../server/reconstruction/trial.hpp"
+#include "../simulator/Camera.hpp"
+#include <QDateTime>
+#include <QDir>
+#include <QImageReader>
+#include <QSaveFile>
+#include <QtConcurrentRun>
+
+using arc::Phase;
+namespace
+{
+QString engine(bool dense)
+{
+    return qEnvironmentVariable(dense ? "ARC_GPU" : "ARC_COLMAP");
+}
+QStringList photos(const QString& path)
+{
+    return QDir(path).entryList({"*.jpg", "*.jpeg", "*.png"}, QDir::Files | QDir::NoSymLinks,
+                                QDir::Name);
+}
+QString copyPhotos(QString source, QString dest, std::atomic_bool& cancelled)
+{
+    int copied = 0, skipped = 0;
+    for (const auto& name : photos(source))
+    {
+        if (cancelled)
+            break;
+        auto path = source + "/" + name;
+        QImageReader reader(path);
+        reader.setScaledSize(reader.size().scaled(256, 256, Qt::KeepAspectRatio));
+        if (reader.read().isNull())
+        {
+            ++skipped;
+            continue;
+        }
+        auto target = dest + "/" + name;
+        if (!QFile::copy(path, target + ".partial") || !QFile::rename(target + ".partial", target))
+            return "Copy failed for " + name + ". Check available disk space.";
+        ++copied;
+    }
+    return QString(cancelled ? "Cancelled · %1 copied · %2 unreadable"
+                             : "%1 imported · %2 unreadable · JPG and PNG only")
+        .arg(copied)
+        .arg(skipped);
+}
+} // namespace
+
+Studio::Studio(QString dataRoot) : root(std::move(dataRoot))
+{
+    tick.setSingleShot(true);
+    connect(&tick, &QTimer::timeout, this, &Studio::step);
+    connect(&task, &QFutureWatcher<QString>::finished, this,
+            [this]
+            {
+                message = task.result();
+                if (mode == "Saving")
+                {
+                    mode.clear();
+                    if (message.isEmpty())
+                    {
+                        scan.save(scan.pending());
+                        frames.append(QUrl::fromLocalFile(
+                            root + "/" + session +
+                            QString("/images/%1.jpg").arg(scan.saved(), 4, 10, QChar('0'))));
+                        if (scan.phase() == Phase::Moving)
+                            tick.start(450);
+                    }
+                    else
+                        mode = "Reviewing";
+                }
+                else
+                {
+                    mode = "Reviewing";
+                    refresh();
+                    QSaveFile result(root + "/" + session + "/summary.txt");
+                    if (result.open(QIODevice::WriteOnly))
+                    {
+                        result.write(message.toUtf8());
+                        result.commit();
+                    }
+                }
+                emit changed();
+            });
+    simulate();
+}
+Studio::~Studio()
+{
+    cancelled = true;
+    task.waitForFinished();
+}
+QString Studio::state() const
+{
+    if (!mode.isEmpty() && mode != "Saving")
+        return mode;
+    static const QStringList names = {"Searching", "Preview",  "Ready",   "Moving",
+                                      "Uploading", "Stopping", "Stopped", "Complete"};
+    return names.at(static_cast<int>(scan.phase()));
+}
+bool Studio::busy() const
+{
+    const auto s = state();
+    return s == "Moving" || s == "Uploading" || s == "Stopping" || s == "Aligning" ||
+           s == "Importing";
+}
+bool Studio::denseAvailable() const
+{
+    return QFileInfo::exists(engine(true));
+}
+QStringList Studio::sessions() const
+{
+    return QDir(root).entryList({"Scan-*", "Import-*"}, QDir::Dirs | QDir::NoSymLinks, QDir::Time);
+}
+QUrl Studio::directory() const
+{
+    return QUrl::fromLocalFile(root + "/" + session);
+}
+QUrl Studio::preview() const
+{
+    if (mode == "Reviewing" || mode == "Aligning" || mode == "Importing")
+        return frames.isEmpty() ? QUrl() : frames.last();
+    return QUrl("image://camera/" +
+                QString::number(scan.total()
+                                    ? double(qMin(scan.saved(), scan.total() - 1)) / scan.total()
+                                    : 0.0));
+}
+void Studio::simulate()
+{
+    if (busy())
+        return;
+    scan = {};
+    mode.clear();
+    message.clear();
+    session.clear();
+    cloud.clear();
+    frames.clear();
+    tick.start(650);
+    emit changed();
+}
+void Studio::focus(double x, double y)
+{
+    if (x >= 0 && y >= 0 && x <= 1 && y <= 1 && scan.focus())
+        emit changed();
+}
+bool Studio::create(const QString& kind)
+{
+    auto name = kind + "-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmsszzz");
+    if (!QDir().mkpath(root + "/" + name + "/images"))
+    {
+        message = "Unable to create a scan folder";
+        emit changed();
+        return false;
+    }
+    session = name;
+    frames.clear();
+    cloud.clear();
+    message.clear();
+    cancelled = false;
+    return true;
+}
+void Studio::start(int count)
+{
+    if (state() != "Ready" || count < 1 || count > 1000 || !create("Scan"))
+        return;
+    scan.start(count);
+    tick.start(450);
+    emit changed();
+}
+void Studio::stop()
+{
+    if (!mode.isEmpty() && mode != "Saving")
+        return;
+    scan.stop();
+    if (scan.phase() == Phase::Stopped)
+        tick.stop();
+    emit changed();
+}
+void Studio::step()
+{
+    if (scan.phase() == Phase::Searching)
+        scan.connectCamera();
+    else if (scan.phase() == Phase::Moving)
+    {
+        scan.settled(scan.pending());
+        tick.start(180);
+    }
+    else if (scan.phase() == Phase::Uploading || scan.phase() == Phase::Stopping)
+    {
+        const double angle = 2 * std::numbers::pi * scan.saved() / scan.total();
+        const auto path =
+            root + "/" + session + QString("/images/%1.jpg").arg(scan.pending(), 4, 10, QChar('0'));
+        mode = "Saving";
+        task.setFuture(QtConcurrent::run(
+            [path, angle]() -> QString
+            {
+                QSaveFile file(path);
+                if (!file.open(QIODevice::WriteOnly) ||
+                    !arc::render(angle).save(&file, "JPG", 95) || !file.commit())
+                    return "Could not save frame. Check storage.";
+                return {};
+            }));
+    }
+    emit changed();
+}
+void Studio::refresh()
+{
+    auto dir = root + "/" + session;
+    frames.clear();
+    cloud.clear();
+    for (const auto& name : photos(dir + "/images"))
+        frames.append(QUrl::fromLocalFile(dir + "/images/" + name));
+    for (const auto& run : QDir(dir).entryList({"run-*"}, QDir::Dirs, QDir::Name | QDir::Reversed))
+    {
+        for (const auto file : {"dense.ply", "sparse.ply"})
+        {
+            auto path = dir + "/" + run + "/" + file;
+            if (QFileInfo(path).size() > 128)
+            {
+                cloud = QUrl::fromLocalFile(path);
+                return;
+            }
+        }
+    }
+}
+void Studio::openSession(const QString& name)
+{
+    if (busy() || !sessions().contains(name))
+        return;
+    tick.stop();
+    mode = "Reviewing";
+    session = name;
+    refresh();
+    QFile result(root + "/" + session + "/summary.txt");
+    message = result.open(QIODevice::ReadOnly) ? QString::fromUtf8(result.read(4096)) : QString();
+    emit changed();
+}
+void Studio::importFolder(const QUrl& source)
+{
+    if (busy() || !source.isLocalFile() || !create("Import"))
+        return;
+    tick.stop();
+    mode = "Importing";
+    message = "Checking and copying photos";
+    task.setFuture(QtConcurrent::run(copyPhotos, source.toLocalFile(),
+                                     root + "/" + session + "/images", std::ref(cancelled)));
+    emit changed();
+}
+void Studio::align(bool dense)
+{
+    if (busy() || saved() < 3 || session.isEmpty())
+        return;
+    auto binary = engine(dense);
+    if (!QFileInfo::exists(binary))
+    {
+        message = "COLMAP unavailable. See setup instructions.";
+        emit changed();
+        return;
+    }
+    cancelled = false;
+    mode = "Aligning";
+    message = "Starting COLMAP";
+    auto report = [this](QString progress)
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this, progress]
+            {
+                if (mode == "Aligning")
+                {
+                    message = progress;
+                    emit changed();
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    task.setFuture(QtConcurrent::run([job = arc::Trial{binary, root + "/" + session, dense,
+                                                       cancelled, report}] { return job.run(); }));
+    emit changed();
+}
