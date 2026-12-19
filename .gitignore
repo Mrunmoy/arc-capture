@@ -1,0 +1,21 @@
+# Local builds and editor settings
+/build/
+/out/
+**/build-*/
+CMakeUserPresets.json
+*.user
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local datasets, camera originals, pairing state and credentials
+/OpenScanData/
+/scans/
+/private/
+*.sqlite*
+*.db
+*.key
+*.p12
+.env
+.env.*
